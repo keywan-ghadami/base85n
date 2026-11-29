@@ -1,0 +1,56 @@
+// The shared golden vectors (`testvectors/vectors.tsv`): every input encodes
+// to exactly the expected text, and the text decodes back to the input.
+use std::fs
+use base85n
+
+fn nibble(c: u8) -> u8 {
+    if c >= 97 { return c - 87 }
+    if c >= 65 { return c - 55 }
+    return c - 48
+}
+
+fn from_hex(s: String) -> Vec[u8] {
+    let b = s.bytes
+    let mut out: Vec[u8] = []
+    let mut i = 0
+    while i + 1 < b.len() {
+        out.push(nibble(b[i]) * 16 + nibble(b[i + 1]))
+        i += 2
+    }
+    return out
+}
+
+fn main() throws {
+    let text = fs::read_to_string("../testvectors/vectors.tsv", fs::Root::Anywhere)
+    let mut count = 0
+    let mut bad = 0
+    let mut first = true
+    for line in text.lines() {
+        if first {
+            first = false
+            continue
+        }
+        let fields: Vec[String] = line.split("\t").collect()
+        let name = fields[0]
+        let data = from_hex(fields[1])
+        let mut want = ""
+        if fields.len() > 2 { want = fields[2] }
+        count += 1
+        let got = base85n::encode(data)
+        if got != want {
+            bad += 1
+            println(f"encode {name}: want {want} got {got}")
+            continue
+        }
+        let back = base85n::decode(got) catch {
+            bad += 1
+            println(f"decode {name}: {error.code()}")
+            continue
+        }
+        if back != data {
+            bad += 1
+            println(f"round trip {name}")
+        }
+    }
+    println(f"{count} vectors, {bad} failed")
+}

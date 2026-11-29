@@ -1,0 +1,581 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+// Base85N in Nikaia: the encoding of `spec/base85n-v0.5.0.md`.
+//
+//     use base85n
+//     let text = base85n::encode(data)
+//     let back = base85n::decode(text) catch { ... }
+//
+// `encode` never fails. `decode` throws a `DecodeError` whose `code()` is one
+// of the four codes of spec section 10, the same words the shared test
+// vectors use.
+//
+// The code follows the specification section by section rather than the Rust
+// crate's lane-packed tables: those are speed, this is the definition. Both
+// are held to the same golden and adversarial vectors.
+
+// --- Section 4: Alphabet-N, the R-Set and the donor profiles ---
+
+fn alphabet() -> String {
+    return "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?`_~()[]{}@%$#"
+}
+
+// The thirteen R-Set bytes, in the order that fixes their bit in `mask`.
+fn rset() -> Vec[u8] {
+    return [32, 34, 39, 44, 59, 92, 124, 60, 62, 38, 9, 10, 13]
+}
+
+fn profiles() -> Vec[String] {
+    return [
+        "~^?%@+`$#!*.-",
+        "~^+[]`?@!%#*(",
+        "^~$#?%!`@[]+_",
+        "~+?%@!^[]:`()",
+        "~%^`+?!$@(){}",
+        "^~?@!+%*$()_#",
+        "^~@%?$+!#[]=*",
+        "^$~@?!%`[]:}{",
+    ]
+}
+
+fn rset_len() -> i64 { return 13 }
+fn num_profiles() -> i64 { return 8 }
+
+// --- Section 6.4: constants ---
+
+fn max_dp_analysis_bytes() -> i64 { return 2048 }
+fn min_passthrough_bytes() -> i64 { return 20 }
+fn max_fill_bytes() -> i64 { return 2048 }
+fn min_fill_bytes() -> i64 { return 5 }
+fn min_fill_in_segment_bytes() -> i64 { return 16 }
+fn min_tail_zeros() -> i64 { return 3 }
+fn max_tail_zeros() -> i64 { return 32 }
+
+// --- Section 9: the value ranges of a five-character group ---
+
+fn dp_signal_base() -> u64 { return 4294967296 }
+fn fill_signal_base() -> u64 { return 4429185024 }
+fn tail_signal_base() -> u64 { return 4429709312 }
+fn future_signal_base() -> u64 { return 4433903616 }
+
+// The lookup tables every call needs, built once per call from section 4.
+struct Tables {
+    // Byte to its Alphabet-N value, -1 where it is none.
+    value: Vec[i64],
+    // Byte to its R-Set index, -1 where it is none.
+    rset_index: Vec[i64],
+    // `rank[p * 256 + b]`: the rank of byte `b` in profile `p`, 13 where `b`
+    // is not in that profile.
+    rank: Vec[i64],
+    // Value to its Alphabet-N byte.
+    digit: Vec[u8],
+}
+
+fn tables() -> Tables {
+    let mut value: Vec[i64] = []
+    let mut rset_index: Vec[i64] = []
+    for b in 0..<256 {
+        value.push(-1)
+        rset_index.push(-1)
+    }
+    let mut digit: Vec[u8] = []
+    let mut v = 0
+    for c in alphabet().bytes {
+        value[c as i64] = v
+        digit.push(c)
+        v += 1
+    }
+    let mut j = 0
+    for c in rset() {
+        rset_index[c as i64] = j
+        j += 1
+    }
+    let mut rank: Vec[i64] = []
+    for p in profiles() {
+        let mut row: Vec[i64] = []
+        for b in 0..<256 {
+            row.push(rset_len())
+        }
+        let mut r = 0
+        for c in p.bytes {
+            row[c as i64] = r
+            r += 1
+        }
+        for x in row {
+            rank.push(x)
+        }
+    }
+    return Tables { value: value, rset_index: rset_index, rank: rank, digit: digit }
+}
+
+// --- Section 8: value and digit conversion ---
+
+fn push_group(mut out: Vec[u8], t: ref Tables, value: u64, count: i64) {
+    let mut v = value
+    let mut d: Vec[u8] = [0, 0, 0, 0, 0]
+    let mut i = 4
+    while i >= 0 {
+        d[i] = t.digit[(v % 85) as i64]
+        v = v / 85
+        i -= 1
+    }
+    for k in 0..<count {
+        out.push(d[k])
+    }
+}
+
+// --- Section 6: encoding ---
+
+/// Encode `data` as a Base85N string. Any byte sequence, the empty one
+/// included, has exactly one encoding, and this is it.
+pub fn encode(data: ref Vec[u8]) -> String {
+    let t = tables()
+    let mut out: Vec[u8] = []
+    let n = data.len()
+    let mut pos = 0
+    while pos < n {
+        // Step 1: Fill.
+        if fill_step(out, t, data, pos) {
+            pos += fill_covers(data, pos)
+            continue
+        }
+        // Steps 2 and 3: a DP prefix long enough to pay for its signal.
+        if n - pos >= min_passthrough_bytes() {
+            let seg = scan_dp(t, data, pos)
+            if seg.len >= min_passthrough_bytes() {
+                push_dp(out, t, data, pos, seg)
+                pos += seg.len
+                continue
+            }
+        }
+        // Step 4: block mode, four bytes or what remains.
+        let take = (n - pos).min(4)
+        push_block(out, t, data, pos, take)
+        pos += take
+    }
+    let mut s = String()
+    for b in out {
+        s.push(b as scalar)
+    }
+    return s
+}
+
+// Section 6.3: `take` bytes (1 to 4) at `pos` as `take + 1` characters, the
+// group right-padded with zero bytes.
+fn push_block(mut out: Vec[u8], t: ref Tables, data: ref Vec[u8], pos: i64, take: i64) {
+    let mut v: u64 = 0
+    for k in 0..<4 {
+        v = v * 256
+        if k < take {
+            v = v + (data[pos + k] as u64)
+        }
+    }
+    push_group(out, t, v, take + 1)
+}
+
+// The run of bytes equal to `data[pos]`, capped at `cap` bytes.
+fn run_at(data: ref Vec[u8], pos: i64, cap: i64) -> i64 {
+    let b = data[pos]
+    let limit = (data.len() - pos).min(cap)
+    let mut i = 1
+    while i < limit && data[pos + i] == b {
+        i += 1
+    }
+    return i
+}
+
+// The run of zero bytes at `pos`, capped where the tail variant saturates.
+fn zero_run(data: ref Vec[u8], pos: i64) -> i64 {
+    let limit = (data.len() - pos).min(max_tail_zeros())
+    let mut i = 0
+    while i < limit && data[pos + i] == 0 {
+        i += 1
+    }
+    return i
+}
+
+// What step 1 chose at `pos`: 0 nothing, 1 solid, 2 tail order 0, 3 tail
+// order 1; with the bytes it covers and the zero count of a tail variant.
+struct Fill {
+    kind: i64,
+    covers: i64,
+    zeros: i64,
+}
+
+// Section 6.1, step 1: the three candidates compared by coverage; a tie keeps
+// the earlier of solid, tail 0, tail 1.
+fn choose_fill(data: ref Vec[u8], pos: i64) -> Fill {
+    let n = data.len()
+    let run = run_at(data, pos, max_fill_bytes())
+    let mut f = Fill { kind: 0, covers: 0, zeros: 0 }
+    if run >= min_fill_bytes() {
+        f = Fill { kind: 1, covers: run, zeros: 0 }
+    }
+    if data[pos] == 0 {
+        let zeros = run.min(max_tail_zeros())
+        if zeros >= min_tail_zeros() && pos + zeros + 2 <= n && zeros + 2 > f.covers {
+            f = Fill { kind: 2, covers: zeros + 2, zeros: zeros }
+        }
+    }
+    if n - pos >= 3 && data[pos + 2] == 0 {
+        let zeros = zero_run(data, pos + 2)
+        if zeros >= min_tail_zeros() && zeros + 2 > f.covers {
+            f = Fill { kind: 3, covers: zeros + 2, zeros: zeros }
+        }
+    }
+    return f
+}
+
+fn fill_covers(data: ref Vec[u8], pos: i64) -> i64 {
+    return choose_fill(data, pos).covers
+}
+
+// Emits the Fill signal step 1 chooses at `pos`, if any; whether it did.
+fn fill_step(mut out: Vec[u8], t: ref Tables, data: ref Vec[u8], pos: i64) -> bool {
+    let f = choose_fill(data, pos)
+    if f.kind == 0 {
+        return false
+    }
+    if f.kind == 1 {
+        let payload = ((data[pos] as u64) << 11) | ((f.covers - 1) as u64)
+        push_group(out, t, fill_signal_base() + payload, 5)
+        return true
+    }
+    let mut order: u64 = 0
+    let mut lit0 = 0
+    let mut lit1 = 0
+    if f.kind == 2 {
+        lit0 = data[pos + f.zeros]
+        lit1 = data[pos + f.zeros + 1]
+    } else {
+        order = 1
+        lit0 = data[pos]
+        lit1 = data[pos + 1]
+    }
+    let payload = (order << 21) | (((f.zeros - 1) as u64) << 16) | ((lit0 as u64) << 8) | (lit1 as u64)
+    push_group(out, t, tail_signal_base() + payload, 5)
+    return true
+}
+
+// The result of a DP prefix scan (section 6.2).
+struct Segment {
+    len: i64,
+    mask: i64,
+    profile: i64,
+}
+
+// The smallest profile whose lowest literal rank is at least `k`, -1 where
+// none is.
+fn viable_profile(min_donor: ref Vec[i64], k: i64) -> i64 {
+    for p in 0..<num_profiles() {
+        if min_donor[p] >= k {
+            return p
+        }
+    }
+    return -1
+}
+
+// Section 6.2: the longest prefix at `pos` one profile can carry, ended early
+// by a run of `MIN_FILL_IN_SEGMENT_BYTES` identical bytes, with the state in
+// effect before the byte that ended it.
+fn scan_dp(t: ref Tables, data: ref Vec[u8], pos: i64) -> Segment {
+    let limit = (data.len() - pos).min(max_dp_analysis_bytes())
+    let mut mask = 0
+    let mut k = 0
+    let mut profile = 0
+    let mut min_donor: Vec[i64] = []
+    for p in 0..<num_profiles() {
+        min_donor.push(rset_len())
+    }
+    // The state before the most recent change, and where that change was.
+    let mut prev_mask = 0
+    let mut prev_profile = 0
+    let mut prev_pos = -1
+    let mut i = 0
+    while i < limit {
+        let b = data[pos + i]
+        if i > 0 && b == data[pos + i - 1] {
+            // The second byte of a run: measure it whole. Long enough, and the
+            // prefix ends where the run begins; short, and it changes nothing.
+            let start = i - 1
+            let stop = limit.min(start + min_fill_in_segment_bytes())
+            let mut e = i + 1
+            while e < stop && data[pos + e] == b {
+                e += 1
+            }
+            if e - start >= min_fill_in_segment_bytes() {
+                if prev_pos == start {
+                    return Segment { len: start, mask: prev_mask, profile: prev_profile }
+                }
+                return Segment { len: start, mask: mask, profile: profile }
+            }
+            i = e
+            continue
+        }
+        let j = t.rset_index[b as i64]
+        if j >= 0 {
+            if (mask >> j & 1) == 0 {
+                let p = viable_profile(min_donor, k + 1)
+                if p < 0 {
+                    break
+                }
+                prev_mask = mask
+                prev_profile = profile
+                prev_pos = i
+                mask = mask | (1 << j)
+                k += 1
+                profile = p
+            }
+        } else if t.value[b as i64] >= 0 {
+            let mut new_min: Vec[i64] = []
+            let mut changed = false
+            for p in 0..<num_profiles() {
+                let r = t.rank[p * 256 + (b as i64)]
+                if r < min_donor[p] {
+                    new_min.push(r)
+                    changed = true
+                } else {
+                    new_min.push(min_donor[p])
+                }
+            }
+            if changed {
+                let p = viable_profile(new_min, k)
+                if p < 0 {
+                    break
+                }
+                prev_mask = mask
+                prev_profile = profile
+                prev_pos = i
+                min_donor = new_min
+                profile = p
+            }
+        } else {
+            break
+        }
+        i += 1
+    }
+    return Segment { len: i, mask: mask, profile: profile }
+}
+
+// Sections 4.3 and 9: the DP signal and the segment's characters.
+fn push_dp(mut out: Vec[u8], t: ref Tables, data: ref Vec[u8], pos: i64, seg: ref Segment) {
+    let payload = ((seg.profile as u64) << 24) | ((seg.mask as u64) << 11) | ((seg.len - 1) as u64)
+    push_group(out, t, dp_signal_base() + payload, 5)
+    let donor = donors(seg.profile, seg.mask)
+    for i in 0..<seg.len {
+        let b = data[pos + i]
+        let j = t.rset_index[b as i64]
+        if j >= 0 {
+            out.push(donor[j])
+        } else {
+            out.push(b)
+        }
+    }
+}
+
+// Section 4.3: `donor[j]` for every set bit `j` of `mask`, 0 elsewhere.
+fn donors(profile: i64, mask: i64) -> Vec[u8] {
+    let ranked = profiles()[profile].bytes
+    let mut donor: Vec[u8] = []
+    let mut rank = 0
+    for j in 0..<rset_len() {
+        if (mask >> j & 1) == 1 {
+            donor.push(ranked[rank])
+            rank += 1
+        } else {
+            donor.push(0)
+        }
+    }
+    return donor
+}
+
+// --- Section 10: errors ---
+
+pub enum DecodeErrorKind {
+    InvalidCharacter,
+    UnexpectedEndOfStream,
+    UndefinedSignal,
+    InvalidFinalBlock,
+}
+
+/// Why a text is not Base85N. `position` is the byte offset of an invalid
+/// character, -1 for the other kinds.
+pub struct DecodeError {
+    pub kind: DecodeErrorKind,
+    pub position: i64,
+}
+
+impl DecodeError {
+    /// The error's code as spec section 10 and the shared vectors spell it.
+    pub fn code(self) -> String {
+        return match self.kind {
+            DecodeErrorKind::InvalidCharacter => "invalid_character"
+            DecodeErrorKind::UnexpectedEndOfStream => "unexpected_end_of_stream"
+            DecodeErrorKind::UndefinedSignal => "undefined_signal"
+            DecodeErrorKind::InvalidFinalBlock => "invalid_final_block"
+        }
+    }
+}
+
+impl Error for DecodeError {
+    fn message(self) -> String {
+        return match self.kind {
+            DecodeErrorKind::InvalidCharacter => f"invalid character at byte offset {self.position}: not a member of Alphabet-N"
+            DecodeErrorKind::UnexpectedEndOfStream => "unexpected end of stream: more Base85N characters were expected"
+            DecodeErrorKind::UndefinedSignal => "undefined signal: the group's value is in FUTURE_SIGNAL_SPACE"
+            DecodeErrorKind::InvalidFinalBlock => "invalid final block"
+        }
+    }
+}
+
+fn invalid_at(position: i64) -> DecodeError {
+    return DecodeError { kind: DecodeErrorKind::InvalidCharacter, position: position }
+}
+
+fn failure(kind: DecodeErrorKind) -> DecodeError {
+    return DecodeError { kind: kind, position: -1 }
+}
+
+// --- Section 7: decoding ---
+
+/// Decode a Base85N text back into its bytes. Space, TAB, LF and CR are not
+/// significant and are skipped wherever they stand (section 7.1).
+pub fn decode(text: String) -> Vec[u8] throws {
+    let t = tables()
+    // Section 7.1: the logical stream, each character with its byte offset.
+    let mut chars: Vec[u8] = []
+    let mut at: Vec[i64] = []
+    let mut offset = 0
+    for c in text.bytes {
+        if c != 32 && c != 9 && c != 10 && c != 13 {
+            chars.push(c)
+            at.push(offset)
+        }
+        offset += 1
+    }
+    let n = chars.len()
+    let mut out: Vec[u8] = []
+    let mut i = 0
+    while i < n {
+        let have = (n - i).min(5)
+        // The first character outside Alphabet-N among the group's.
+        for g in 0..<have {
+            if t.value[chars[i + g] as i64] < 0 {
+                throw invalid_at(at[i + g])
+            }
+        }
+        if have == 1 {
+            throw failure(DecodeErrorKind::InvalidFinalBlock)
+        }
+        if have < 5 {
+            decode_final(out, t, chars, i, have)
+            return out
+        }
+        let v = group_value(t, chars, i, 5)
+        i += 5
+        if v >= future_signal_base() {
+            throw failure(DecodeErrorKind::UndefinedSignal)
+        }
+        if v >= tail_signal_base() {
+            let p = v - tail_signal_base()
+            let zeros = (((p >> 16) & 31) + 1) as i64
+            let order = (p >> 21) & 1
+            let lit0 = ((p >> 8) & 255) as u8
+            let lit1 = (p & 255) as u8
+            if order == 1 {
+                out.push(lit0)
+                out.push(lit1)
+            }
+            for z in 0..<zeros {
+                out.push(0)
+            }
+            if order == 0 {
+                out.push(lit0)
+                out.push(lit1)
+            }
+        } else if v >= fill_signal_base() {
+            let p = v - fill_signal_base()
+            let len = ((p & 2047) + 1) as i64
+            let byte = ((p >> 11) & 255) as u8
+            for z in 0..<len {
+                out.push(byte)
+            }
+        } else if v >= dp_signal_base() {
+            let p = v - dp_signal_base()
+            let len = ((p & 2047) + 1) as i64
+            let mask = ((p >> 11) & 8191) as i64
+            let profile = ((p >> 24) & 7) as i64
+            if n - i < len {
+                throw failure(DecodeErrorKind::UnexpectedEndOfStream)
+            }
+            // Each byte as itself, a donor as the R-Set character it stands for.
+            let mut back: Vec[u8] = []
+            for b in 0..<256 {
+                back.push(b as u8)
+            }
+            let donor = donors(profile, mask)
+            let r = rset()
+            for j in 0..<rset_len() {
+                if (mask >> j & 1) == 1 {
+                    back[donor[j] as i64] = r[j]
+                }
+            }
+            for g in 0..<len {
+                let c = chars[i + g]
+                if t.value[c as i64] < 0 {
+                    throw invalid_at(at[i + g])
+                }
+                out.push(back[c as i64])
+            }
+            i += len
+        } else {
+            out.push(((v >> 24) & 255) as u8)
+            out.push(((v >> 16) & 255) as u8)
+            out.push(((v >> 8) & 255) as u8)
+            out.push((v & 255) as u8)
+        }
+    }
+    return out
+}
+
+// Section 8: the value of `count` characters at `i`, padded with `#` (84) to
+// five.
+fn group_value(t: ref Tables, chars: ref Vec[u8], i: i64, count: i64) -> u64 {
+    let mut v: u64 = 0
+    for g in 0..<5 {
+        let mut d = 84
+        if g < count {
+            d = t.value[chars[i + g] as i64]
+        }
+        v = v * 85 + (d as u64)
+    }
+    return v
+}
+
+// Section 7.5: a trailing group of 2, 3 or 4 characters, which must be the
+// canonical prefix of the bytes it yields.
+fn decode_final(mut out: Vec[u8], t: ref Tables, chars: ref Vec[u8], i: i64, have: i64) throws {
+    let v = group_value(t, chars, i, have)
+    if v >= dp_signal_base() {
+        throw failure(DecodeErrorKind::InvalidFinalBlock)
+    }
+    let produced = have - 1
+    let mut bytes: Vec[u8] = []
+    let mut shift: u64 = 24
+    for k in 0..<produced {
+        bytes.push(((v >> shift) & 255) as u8)
+        shift -= 8
+    }
+    let mut again: Vec[u8] = []
+    push_block(again, t, bytes, 0, produced)
+    for g in 0..<have {
+        if again[g] != chars[i + g] {
+            throw failure(DecodeErrorKind::InvalidFinalBlock)
+        }
+    }
+    for b in bytes {
+        out.push(b)
+    }
+}

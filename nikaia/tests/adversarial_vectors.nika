@@ -1,0 +1,71 @@
+// The shared adversarial vectors (`testvectors/adversarial_vectors.tsv`): a
+// `must_fail` text is refused with exactly the expected code, and a `valid`
+// one decodes to exactly the expected bytes.
+use std::fs
+use base85n
+
+fn nibble(c: u8) -> u8 {
+    if c >= 97 { return c - 87 }
+    if c >= 65 { return c - 55 }
+    return c - 48
+}
+
+fn from_hex(s: String) -> Vec[u8] {
+    let b = s.bytes
+    let mut out: Vec[u8] = []
+    let mut i = 0
+    while i + 1 < b.len() {
+        out.push(nibble(b[i]) * 16 + nibble(b[i + 1]))
+        i += 2
+    }
+    return out
+}
+
+// The vector's text: one character per byte, the identity on ASCII, as the
+// Rust crate and the C ABI hand a byte-level vector to a text decoder.
+fn text_of(bytes: Vec[u8]) -> String {
+    let mut out = String()
+    for b in bytes {
+        out.push(b as scalar)
+    }
+    return out
+}
+
+fn main() throws {
+    let text = fs::read_to_string("../testvectors/adversarial_vectors.tsv", fs::Root::Anywhere)
+    let mut count = 0
+    let mut bad = 0
+    let mut first = true
+    for line in text.lines() {
+        if first {
+            first = false
+            continue
+        }
+        let f: Vec[String] = line.split("\t").collect()
+        let name = f[0]
+        let kind = f[2]
+        let input = text_of(from_hex(f[3]))
+        let mut code = ""
+        if f.len() > 4 { code = f[4] }
+        let mut want = ""
+        if f.len() > 5 { want = f[5] }
+        count += 1
+        let got = base85n::decode(input) catch {
+            if kind != "must_fail" || error.code() != code {
+                bad += 1
+                println(f"{name}: refused with {error.code()}, expected {kind} {code}")
+            }
+            continue
+        }
+        if kind == "must_fail" {
+            bad += 1
+            println(f"{name}: accepted, expected {code}")
+            continue
+        }
+        if got != from_hex(want) {
+            bad += 1
+            println(f"{name}: decoded to other bytes")
+        }
+    }
+    println(f"{count} vectors, {bad} failed")
+}

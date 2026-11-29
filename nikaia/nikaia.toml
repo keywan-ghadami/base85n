@@ -1,0 +1,6 @@
+[package]
+name = "base85n"
+version = "0.5.0"
+
+[build]
+artifact = "rust-library"
