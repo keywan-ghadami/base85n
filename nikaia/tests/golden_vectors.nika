@@ -21,7 +21,7 @@ fn from_hex(s: String) -> Vec[u8] {
 }
 
 fn main() throws {
-    let text = fs::read_to_string("../testvectors/vectors.tsv", fs::Root::Anywhere)
+    let text = fs::read_to_string("testvectors/vectors.tsv", fs::Root::Anywhere)
     let mut count = 0
     let mut bad = 0
     let mut first = true

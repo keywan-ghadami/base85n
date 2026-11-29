@@ -440,13 +440,28 @@ jobs:
           python3 tools/gen_vectors.py
           git diff --exit-code testvectors/
 
+  # The Nikaia package carries its own copies of the shared vectors and the
+  # licence, because its archive holds only what lies inside nikaia/ (no
+  # symlinks). This keeps the copies equal to the originals.
+  nikaia-copies:
+    name: Nikaia package copies match
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Compare the copies in nikaia/ with the originals
+        run: |
+          cmp testvectors/vectors.tsv nikaia/testvectors/vectors.tsv
+          cmp testvectors/adversarial_vectors.tsv nikaia/testvectors/adversarial_vectors.tsv
+          cmp LICENSE nikaia/LICENSE
+
   # Aggregate gate: branch protection can require this single check instead of
   # every matrix leg.
   all-green:
     name: All tests passed
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    needs: [rust, rust-simd, rust-package, go, typescript, c, python-wheel, python, python-package, bench, cross-implementation, fuzz]
+    needs: [rust, rust-simd, rust-package, go, typescript, c, python-wheel, python, python-package, bench, cross-implementation, fuzz, nikaia-copies]
     if: always()
     steps:
       - name: Fail if any job did not succeed
