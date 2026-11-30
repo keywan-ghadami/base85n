@@ -221,10 +221,7 @@ jobs:
   # rather than a rebuild of it.
   python-wheel:
     name: Python wheel
-    # Built on the oldest image a test leg runs on: maturin tags the wheel with
-    # the build machine's glibc, and pip refuses it on an older one (the 3.9 leg
-    # below runs on ubuntu-24.04).
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -256,14 +253,12 @@ jobs:
   python:
     name: Python bindings (${{ matrix.python }})
     needs: python-wheel
-    # ubuntu-latest (26.04) has no Python 3.9 any more; its leg stays on 24.04
-    # while GitHub offers that image.
-    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     defaults:
       run:
         working-directory: python
@@ -283,6 +278,32 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pytest dist/*.whl
       - run: python -m pytest -v
+
+  # Python 3.9, apart from the others: ubuntu-latest (Ubuntu 26.04) offers no
+  # 3.9 any more, so this leg runs on ubuntu-24.04 while GitHub offers that
+  # image, and builds its own wheel there (maturin tags a wheel with the build
+  # machine's glibc, and pip refuses one built on a newer image). When 24.04
+  # goes away, this job goes with it.
+  python-legacy:
+    name: Python bindings (3.9, ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.9"
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the wheel and test it
+        run: |
+          python -m pip install --upgrade pip maturin pytest
+          maturin build --release --out dist
+          python -m pip install dist/*.whl
+          python -m pytest -v
 
   bench:
     name: The bench scripts still run
@@ -466,7 +487,7 @@ jobs:
     name: All tests passed
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    needs: [rust, rust-simd, rust-package, go, typescript, c, python-wheel, python, python-package, bench, cross-implementation, fuzz, nikaia-copies]
+    needs: [rust, rust-simd, rust-package, go, typescript, c, python-wheel, python, python-legacy, python-package, bench, cross-implementation, fuzz, nikaia-copies]
     if: always()
     steps:
       - name: Fail if any job did not succeed
