@@ -221,7 +221,10 @@ jobs:
   # rather than a rebuild of it.
   python-wheel:
     name: Python wheel
-    runs-on: ubuntu-latest
+    # Built on the oldest image a test leg runs on: maturin tags the wheel with
+    # the build machine's glibc, and pip refuses it on an older one (the 3.9 leg
+    # below runs on ubuntu-24.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -253,7 +256,9 @@ jobs:
   python:
     name: Python bindings (${{ matrix.python }})
     needs: python-wheel
-    runs-on: ubuntu-latest
+    # ubuntu-latest (26.04) has no Python 3.9 any more; its leg stays on 24.04
+    # while GitHub offers that image.
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 12
     strategy:
       fail-fast: false
