@@ -32,8 +32,7 @@ signature = "() -> ref String"
 sync = "inferred"
 panics = true
 touches = []
-views = ["data: borrowed"]
-signature = "(data: ref Vec[u8], pos: i64) -> Fill"
+signature = "(data: Vec[u8], pos: i64) -> Fill"
 
 [fn."decode"]
 pub = true
@@ -49,10 +48,14 @@ signature = "(text: String) -> Vec[u8]"
 sync = "inferred"
 throws = ["DecodeError"]
 panics = true
-places = true
 touches = []
-views = ["t: borrowed", "chars: borrowed"]
-signature = "(mut out: Vec[u8], t: ref Tables, chars: ref Vec[u8], i: i64, have: i64)"
+signature = "(mut out: Vec[u8], chars: Vec[u8], i: i64, have: i64)"
+
+[fn."digit_table"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "() -> Vec[u8]"
 
 [fn."donors"]
 sync = "inferred"
@@ -73,10 +76,8 @@ signature = "() -> u64"
 pub = true
 sync = "inferred"
 panics = true
-places = true
 touches = []
-views = ["data: borrowed"]
-signature = "(data: ref Vec[u8]) -> String"
+signature = "(data: Vec[u8]) -> String"
 
 [fn."failure"]
 sync = "inferred"
@@ -84,13 +85,6 @@ keeps = ["kind"]
 panics = false
 touches = []
 signature = "(kind: DecodeErrorKind) -> DecodeError"
-
-[fn."fill_covers"]
-sync = "inferred"
-panics = true
-touches = []
-views = ["data: borrowed"]
-signature = "(data: ref Vec[u8], pos: i64) -> i64"
 
 [fn."fill_signal_base"]
 sync = "inferred"
@@ -104,10 +98,8 @@ signature = "() -> u64"
 [fn."fill_step"]
 sync = "inferred"
 panics = true
-places = true
 touches = []
-views = ["t: borrowed", "data: borrowed"]
-signature = "(mut out: Vec[u8], t: ref Tables, data: ref Vec[u8], pos: i64) -> bool"
+signature = "(mut out: Vec[u8], data: Vec[u8], pos: i64) -> i64"
 
 [fn."future_signal_base"]
 sync = "inferred"
@@ -122,14 +114,19 @@ signature = "() -> u64"
 sync = "inferred"
 panics = true
 touches = []
-views = ["t: borrowed", "chars: borrowed"]
-signature = "(t: ref Tables, chars: ref Vec[u8], i: i64, count: i64) -> u64"
+signature = "(chars: Vec[u8], i: i64, count: i64) -> u64"
 
 [fn."invalid_at"]
 sync = "inferred"
 panics = false
 touches = []
 signature = "(position: i64) -> DecodeError"
+
+[fn."is_skipped"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "(c: u8) -> bool"
 
 [fn."max_dp_analysis_bytes"]
 sync = "inferred"
@@ -203,6 +200,13 @@ inferred = ["result == 8"]
 from = ["return"]
 signature = "() -> i64"
 
+[fn."offset_of"]
+sync = "inferred"
+panics = false
+touches = []
+views = ["text: borrowed"]
+signature = "(text: String, k: i64) -> i64"
+
 [fn."profiles"]
 sync = "inferred"
 panics = false
@@ -212,32 +216,45 @@ signature = "() -> Vec[ref String]"
 [fn."push_block"]
 sync = "inferred"
 panics = true
-places = true
 touches = []
-views = ["t: borrowed", "data: borrowed"]
-signature = "(mut out: Vec[u8], t: ref Tables, data: ref Vec[u8], pos: i64, take: i64)"
+signature = "(mut out: Vec[u8], data: Vec[u8], pos: i64, take: i64)"
 
 [fn."push_dp"]
 sync = "inferred"
 panics = true
-places = true
 touches = []
-views = ["t: borrowed", "data: borrowed", "seg: borrowed"]
-signature = "(mut out: Vec[u8], t: ref Tables, data: ref Vec[u8], pos: i64, seg: ref Segment)"
+signature = "(mut out: Vec[u8], data: Vec[u8], pos: i64, seg: Segment)"
 
 [fn."push_group"]
 sync = "inferred"
-panics = true
+panics = false
+touches = []
+signature = "(mut out: Vec[u8], value: u64, count: i64)"
+
+[fn."rank_table"]
+sync = "inferred"
+panics = false
 places = true
 touches = []
-views = ["t: borrowed"]
-signature = "(mut out: Vec[u8], t: ref Tables, value: u64, count: i64)"
+signature = "() -> Vec[i64]"
+
+[fn."ranked_table"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "() -> Vec[u8]"
 
 [fn."rset"]
 sync = "inferred"
 panics = false
 touches = []
 signature = "() -> Vec[u8]"
+
+[fn."rset_index_table"]
+sync = "inferred"
+panics = true
+touches = []
+signature = "() -> Vec[i64]"
 
 [fn."rset_len"]
 sync = "inferred"
@@ -250,24 +267,15 @@ signature = "() -> i64"
 
 [fn."run_at"]
 sync = "inferred"
-panics = true
+panics = false
 touches = []
-views = ["data: borrowed"]
-signature = "(data: ref Vec[u8], pos: i64, cap: i64) -> i64"
+signature = "(data: Vec[u8], pos: i64, cap: i64) -> i64"
 
 [fn."scan_dp"]
 sync = "inferred"
 panics = true
 touches = []
-views = ["t: borrowed", "data: borrowed"]
-signature = "(t: ref Tables, data: ref Vec[u8], pos: i64) -> Segment"
-
-[fn."tables"]
-sync = "inferred"
-panics = true
-places = true
-touches = []
-signature = "() -> Tables"
+signature = "(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment"
 
 [fn."tail_signal_base"]
 sync = "inferred"
@@ -278,19 +286,23 @@ inferred = ["result == 4429709312"]
 from = ["return"]
 signature = "() -> u64"
 
+[fn."value_table"]
+sync = "inferred"
+panics = true
+touches = []
+signature = "() -> Vec[i64]"
+
 [fn."viable_profile"]
 sync = "inferred"
 panics = true
 touches = []
-views = ["min_donor: borrowed"]
-signature = "(min_donor: ref Vec[i64], k: i64) -> i64"
+signature = "(min_donor: Vec[i64], k: i64) -> i64"
 
 [fn."zero_run"]
 sync = "inferred"
 panics = false
 touches = []
-views = ["data: borrowed"]
-signature = "(data: ref Vec[u8], pos: i64) -> i64"
+signature = "(data: Vec[u8], pos: i64) -> i64"
 
 [impl."Error for DecodeError"]
 
@@ -323,9 +335,3 @@ compares = true
 equates = true
 hashes = true
 copies = true
-
-[type."Tables"]
-fields = ["value: Vec[i64]", "rset_index: Vec[i64]", "rank: Vec[i64]", "digit: Vec[u8]"]
-compares = true
-equates = true
-hashes = true
