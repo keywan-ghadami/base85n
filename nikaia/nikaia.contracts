@@ -38,7 +38,7 @@ signature = "() -> Vec[i64]"
 sync = "inferred"
 panics = true
 touches = []
-signature = "(data: Vec[u8], pos: i64) -> Fill"
+signature = "(data: Bytes, pos: i64) -> Fill"
 
 [fn."decode"]
 pub = true
@@ -89,7 +89,7 @@ pub = true
 sync = "inferred"
 locks = "?"
 panics = true
-signature = "(data: Vec[u8]) -> String"
+signature = "(data: Bytes) -> String"
 
 [fn."failure"]
 sync = "inferred"
@@ -102,13 +102,19 @@ signature = "(keep kind: DecodeErrorKind) -> DecodeError"
 sync = "inferred"
 panics = true
 touches = []
-signature = "(mut out: Vec[u8], data: Vec[u8], pos: i64) -> i64"
+signature = "(mut out: Vec[u8], data: Bytes, pos: i64) -> i64"
 
 [fn."group_value"]
 sync = "inferred"
 panics = true
 touches = []
 signature = "(chars: Bytes, i: i64, count: i64) -> u64"
+
+[fn."groups_may_begin"]
+sync = "inferred"
+panics = true
+touches = []
+signature = "(data: Bytes, q: i64) -> bool"
 
 [fn."holds_skipped"]
 sync = "inferred"
@@ -132,7 +138,7 @@ signature = "(c: u8) -> bool"
 sync = "inferred"
 panics = false
 touches = []
-signature = "(data: Vec[u8], pos: i64) -> bool"
+signature = "(data: Bytes, pos: i64) -> bool"
 
 [fn."offset_of"]
 sync = "inferred"
@@ -157,19 +163,19 @@ signature = "() -> Vec[ref String]"
 sync = "inferred"
 panics = true
 touches = []
-signature = "(mut out: Vec[u8], data: Vec[u8], pos: i64, take: i64)"
+signature = "(mut out: Vec[u8], data: Bytes, pos: i64, take: i64)"
 
 [fn."push_blocks"]
 sync = "inferred"
 panics = true
 touches = []
-signature = "(mut out: Vec[u8], data: Vec[u8], from: i64, to: i64)"
+signature = "(mut out: Vec[u8], data: Bytes, from: i64, to: i64)"
 
 [fn."push_dp"]
 sync = "inferred"
 panics = true
 touches = []
-signature = "(mut out: Vec[u8], data: Vec[u8], pos: i64, seg: Segment)"
+signature = "(mut out: Vec[u8], data: Bytes, pos: i64, seg: Segment)"
 
 [fn."push_group"]
 sync = "inferred"
@@ -179,7 +185,7 @@ signature = "(mut out: Vec[u8], value: u64, count: i64)"
 
 [fn."push_word"]
 sync = "inferred"
-panics = true
+panics = false
 touches = []
 signature = "(mut out: Vec[u8], value: u32)"
 
@@ -212,13 +218,13 @@ signature = "() -> Vec[i64]"
 sync = "inferred"
 panics = false
 touches = []
-signature = "(data: Vec[u8], pos: i64, cap: i64) -> i64"
+signature = "(data: Bytes, pos: i64, cap: i64) -> i64"
 
 [fn."scan_dp"]
 sync = "inferred"
 panics = true
 touches = []
-signature = "(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment"
+signature = "(mut min_donor: Vec[i64], data: Bytes, pos: i64) -> Segment"
 
 [fn."value8_table"]
 sync = "inferred"
@@ -242,7 +248,7 @@ signature = "(min_donor: Vec[i64], k: i64) -> i64"
 sync = "inferred"
 panics = false
 touches = []
-signature = "(data: Vec[u8], pos: i64) -> i64"
+signature = "(data: Bytes, pos: i64) -> i64"
 
 [impl."Error for DecodeError"]
 

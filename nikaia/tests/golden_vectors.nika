@@ -36,7 +36,7 @@ fn main() throws {
         let mut want = ""
         if fields.len() > 2 { want = fields[2] }
         count += 1
-        let got = base85n::encode(data)
+        let got = base85n::encode(Bytes(data.clone()))
         if got != want {
             bad += 1
             println(f"encode {name}: want {want} got {got}")
