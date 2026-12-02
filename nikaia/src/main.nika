@@ -739,11 +739,7 @@ pub fn decode(text: String) -> Vec[u8] throws {
     // a byte the section skips turns up, which nearly no text holds; then
     // the stream without them is made and read from the start. `offset_of`
     // finds a character's byte offset again when an error needs it.
-    let direct = decode_stream(text, text.bytes, true)
-    if direct == null {
-        return decode_skipping(text)
-    }
-    return direct
+    return decode_stream(text, text.bytes, true) ?? decode_skipping(text)
 }
 
 // The text without the bytes section 7.1 skips, read as the stream.
@@ -786,8 +782,7 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
             if v >= DP_SIGNAL_BASE {
                 break
             }
-            let w = v.truncating_u32()
-            out.extend([(w >> 24).truncating_u8(), (w >> 16).truncating_u8(), (w >> 8).truncating_u8(), w.truncating_u8()])
+            out.extend(v.truncating_u32().to_be_bytes())
             i += 5
         }
         if i >= n {
