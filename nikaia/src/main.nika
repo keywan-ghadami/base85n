@@ -17,6 +17,7 @@
 // are held to the same golden and adversarial vectors.
 
 use std::simd
+use std::text
 
 // --- Section 4: Alphabet-N, the R-Set and the donor profiles ---
 
@@ -226,8 +227,8 @@ pub fn encode(data: Vec[u8]) -> String {
         pos += take
     }
     // Every byte pushed is an Alphabet-N character or a DP literal from
-    // Alphabet-N, so the bytes are ASCII text.
-    return Bytes(out).text_lossy()
+    // Alphabet-N, so the bytes are ASCII text and the check cannot fail.
+    return text::from_utf8(out) catch { panic("an encoding is ASCII") }
 }
 
 // Whether the bytes at `pos` could begin a Fill or a DP segment; `false` is a

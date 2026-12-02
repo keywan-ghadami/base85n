@@ -84,8 +84,8 @@ signature = "() -> u64"
 [fn."encode"]
 pub = true
 sync = "inferred"
+locks = "?"
 panics = true
-touches = []
 signature = "(data: Vec[u8]) -> String"
 
 [fn."failure"]
