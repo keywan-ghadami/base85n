@@ -43,25 +43,25 @@ fn profiles() -> Vec[String] {
     ]
 }
 
-fn rset_len() -> i64 { return 13 }
-fn num_profiles() -> i64 { return 8 }
+comptime RSET_LEN: i64 = 13
+comptime NUM_PROFILES: i64 = 8
 
 // --- Section 6.4: constants ---
 
-fn max_dp_analysis_bytes() -> i64 { return 2048 }
-fn min_passthrough_bytes() -> i64 { return 20 }
-fn max_fill_bytes() -> i64 { return 2048 }
-fn min_fill_bytes() -> i64 { return 5 }
-fn min_fill_in_segment_bytes() -> i64 { return 16 }
-fn min_tail_zeros() -> i64 { return 3 }
-fn max_tail_zeros() -> i64 { return 32 }
+comptime MAX_DP_ANALYSIS_BYTES: i64 = 2048
+comptime MIN_PASSTHROUGH_BYTES: i64 = 20
+comptime MAX_FILL_BYTES: i64 = 2048
+comptime MIN_FILL_BYTES: i64 = 5
+comptime MIN_FILL_IN_SEGMENT_BYTES: i64 = 16
+comptime MIN_TAIL_ZEROS: i64 = 3
+comptime MAX_TAIL_ZEROS: i64 = 32
 
 // --- Section 9: the value ranges of a five-character group ---
 
-fn dp_signal_base() -> u64 { return 4294967296 }
-fn fill_signal_base() -> u64 { return 4429185024 }
-fn tail_signal_base() -> u64 { return 4429709312 }
-fn future_signal_base() -> u64 { return 4433903616 }
+comptime DP_SIGNAL_BASE: u64 = 4294967296
+comptime FILL_SIGNAL_BASE: u64 = 4429185024
+comptime TAIL_SIGNAL_BASE: u64 = 4429709312
+comptime FUTURE_SIGNAL_BASE: u64 = 4433903616
 
 // The lookup tables, computed from section 4 while the program is built.
 
@@ -74,8 +74,37 @@ comptime RSET_INDEX: Array[i64, 256] = rset_index_table()
 comptime RANK: Array[i64, 2048] = rank_table()
 // `RANKED[p * 13 + r]`: the donor byte of rank `r` in profile `p`.
 comptime RANKED: Array[u8, 104] = ranked_table()
+// `PAIR[2 * v]` and `PAIR[2 * v + 1]`: the two digits of `v` below 85^2,
+// most significant first; a block's five digits are two pairs and one digit.
+comptime PAIR: Array[u8, 14450] = pair_table()
+// Byte to its Alphabet-N value, 128 where it is none: the five values of a
+// group are tested together with one `|`.
+comptime VALUE8: Array[u8, 256] = value8_table()
 // Value to its Alphabet-N byte.
 comptime DIGIT: Array[u8, 85] = digit_table()
+
+fn pair_table() -> Vec[u8] {
+    let digits = alphabet().bytes
+    let mut pair: Vec[u8] = []
+    for v in 0..<7225 {
+        pair.push(digits[v / 85])
+        pair.push(digits[v % 85])
+    }
+    return pair
+}
+
+fn value8_table() -> Vec[u8] {
+    let mut value: Vec[u8] = []
+    for b in 0..<256 {
+        value.push(128)
+    }
+    let mut v: u8 = 0
+    for c in alphabet().bytes {
+        value[c as i64] = v
+        v += 1
+    }
+    return value
+}
 
 fn ranked_table() -> Vec[u8] {
     let mut ranked: Vec[u8] = []
@@ -126,7 +155,7 @@ fn rank_table() -> Vec[i64] {
     for p in profiles() {
         let mut row: Vec[i64] = []
         for b in 0..<256 {
-            row.push(rset_len())
+            row.push(RSET_LEN)
         }
         let mut r = 0
         for c in p.bytes {
@@ -168,19 +197,22 @@ fn push_group(mut out: Vec[u8], value: u64, count: i64) {
 // `push_group` for a whole block, whose value fits 32 bits: the same five
 // digits with 32-bit divisions.
 fn push_word(mut out: Vec[u8], value: u32) {
-    let d4 = value % 85
-    let v3 = value / 85
-    let d3 = v3 % 85
-    let v2 = v3 / 85
-    let d2 = v2 % 85
-    let v1 = v2 / 85
-    let d1 = v1 % 85
-    let d0 = v1 / 85
-    out.push(DIGIT[d0 as i64])
-    out.push(DIGIT[d1 as i64])
-    out.push(DIGIT[d2 as i64])
-    out.push(DIGIT[d3 as i64])
-    out.push(DIGIT[d4 as i64])
+    // Digits 0 and 1, digit 2, digits 3 and 4: three divisions by constants.
+    let q = value / 7225
+    let head = (value / 614125) as i64
+    let tail = (value - q * 7225) as i64
+    let mid = (q - (head as u32) * 85) as i64
+    out.extend([PAIR[2 * head], PAIR[2 * head + 1], DIGIT[mid], PAIR[2 * tail], PAIR[2 * tail + 1]])
+}
+
+// The whole blocks in `data[from..<to]`, `to - from` a multiple of four.
+fn push_blocks(mut out: Vec[u8], data: Vec[u8], from: i64, to: i64) {
+    let mut p = from
+    while p + 4 <= to {
+        let v = ((data[p] as u32) << 24) | ((data[p + 1] as u32) << 16) | ((data[p + 2] as u32) << 8) | (data[p + 3] as u32)
+        push_word(out, v)
+        p += 4
+    }
 }
 
 // --- Section 6: encoding ---
@@ -192,18 +224,19 @@ pub fn encode(data: Vec[u8]) -> String {
     let mut out: Vec[u8] = Vec(capacity: data.len() + data.len() / 4 + 5)
     let n = data.len()
     // Each profile's lowest literal rank, `scan_dp`'s state, kept across
-    // its calls so that no call allocates.
-    let mut min_donor: Vec[i64] = Vec(capacity: num_profiles())
-    for p in 0..<num_profiles() {
-        min_donor.push(rset_len())
-    }
+    // its calls so that no call allocates;     // made on the first scan, which hashes and other binary input never reach.
+    let mut min_donor: Vec[i64] = Vec()
     let mut pos = 0
     while pos < n {
         // Four bytes that can begin neither a Fill nor a DP segment are a
         // block: the common case of binary input, settled without the walk.
-        if pos + 4 <= n && !may_begin(data, pos) {
-            push_block(out, data, pos, 4)
-            pos += 4
+        let mut q = pos
+        while q + 4 <= n && !may_begin(data, q) {
+            q += 4
+        }
+        if q > pos {
+            push_blocks(out, data, pos, q)
+            pos = q
             continue
         }
         // Step 1: Fill.
@@ -213,9 +246,9 @@ pub fn encode(data: Vec[u8]) -> String {
             continue
         }
         // Steps 2 and 3: a DP prefix long enough to pay for its signal.
-        if n - pos >= min_passthrough_bytes() {
+        if n - pos >= MIN_PASSTHROUGH_BYTES {
             let seg = scan_dp(min_donor, data, pos)
-            if seg.len >= min_passthrough_bytes() {
+            if seg.len >= MIN_PASSTHROUGH_BYTES {
                 push_dp(out, data, pos, seg)
                 pos += seg.len
                 continue
@@ -245,7 +278,7 @@ fn may_begin(data: Vec[u8], pos: i64) -> bool {
     if pos + 2 < n && data[pos + 2] == 0 {
         return true
     }
-    if n - pos < min_passthrough_bytes() {
+    if n - pos < MIN_PASSTHROUGH_BYTES {
         return false
     }
     for k in 0..<8 {
@@ -289,7 +322,7 @@ fn run_at(data: Vec[u8], pos: i64, cap: i64) -> i64 {
 
 // The run of zero bytes at `pos`, capped where the tail variant saturates.
 fn zero_run(data: Vec[u8], pos: i64) -> i64 {
-    let limit = (data.len() - pos).min(max_tail_zeros())
+    let limit = (data.len() - pos).min(MAX_TAIL_ZEROS)
     let mut i = 0
     while i < limit && data[pos + i] == 0 {
         i += 1
@@ -309,20 +342,20 @@ struct Fill {
 // the earlier of solid, tail 0, tail 1.
 fn choose_fill(data: Vec[u8], pos: i64) -> Fill {
     let n = data.len()
-    let run = run_at(data, pos, max_fill_bytes())
+    let run = run_at(data, pos, MAX_FILL_BYTES)
     let mut f = Fill { kind: 0, covers: 0, zeros: 0 }
-    if run >= min_fill_bytes() {
+    if run >= MIN_FILL_BYTES {
         f = Fill { kind: 1, covers: run, zeros: 0 }
     }
     if data[pos] == 0 {
-        let zeros = run.min(max_tail_zeros())
-        if zeros >= min_tail_zeros() && pos + zeros + 2 <= n && zeros + 2 > f.covers {
+        let zeros = run.min(MAX_TAIL_ZEROS)
+        if zeros >= MIN_TAIL_ZEROS && pos + zeros + 2 <= n && zeros + 2 > f.covers {
             f = Fill { kind: 2, covers: zeros + 2, zeros: zeros }
         }
     }
     if n - pos >= 3 && data[pos + 2] == 0 {
         let zeros = zero_run(data, pos + 2)
-        if zeros >= min_tail_zeros() && zeros + 2 > f.covers {
+        if zeros >= MIN_TAIL_ZEROS && zeros + 2 > f.covers {
             f = Fill { kind: 3, covers: zeros + 2, zeros: zeros }
         }
     }
@@ -338,7 +371,7 @@ fn fill_step(mut out: Vec[u8], data: Vec[u8], pos: i64) -> i64 {
     }
     if f.kind == 1 {
         let payload = ((data[pos] as u64) << 11) | ((f.covers - 1) as u64)
-        push_group(out, fill_signal_base() + payload, 5)
+        push_group(out, FILL_SIGNAL_BASE + payload, 5)
         return f.covers
     }
     let mut order: u64 = 0
@@ -353,7 +386,7 @@ fn fill_step(mut out: Vec[u8], data: Vec[u8], pos: i64) -> i64 {
         lit1 = data[pos + 1]
     }
     let payload = (order << 21) | (((f.zeros - 1) as u64) << 16) | ((lit0 as u64) << 8) | (lit1 as u64)
-    push_group(out, tail_signal_base() + payload, 5)
+    push_group(out, TAIL_SIGNAL_BASE + payload, 5)
     return f.covers
 }
 
@@ -367,7 +400,7 @@ struct Segment {
 // The smallest profile whose lowest literal rank is at least `k`, -1 where
 // none is.
 fn viable_profile(min_donor: Vec[i64], k: i64) -> i64 {
-    for p in 0..<num_profiles() {
+    for p in 0..<NUM_PROFILES {
         if min_donor[p] >= k {
             return p
         }
@@ -379,12 +412,17 @@ fn viable_profile(min_donor: Vec[i64], k: i64) -> i64 {
 // by a run of `MIN_FILL_IN_SEGMENT_BYTES` identical bytes, with the state in
 // effect before the byte that ended it.
 fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
-    let limit = (data.len() - pos).min(max_dp_analysis_bytes())
+    let limit = (data.len() - pos).min(MAX_DP_ANALYSIS_BYTES)
     let mut mask = 0
     let mut k = 0
     let mut profile = 0
-    for p in 0..<num_profiles() {
-        min_donor[p] = rset_len()
+    if min_donor.is_empty() {
+        for p in 0..<NUM_PROFILES {
+            min_donor.push(RSET_LEN)
+        }
+    }
+    for p in 0..<NUM_PROFILES {
+        min_donor[p] = RSET_LEN
     }
     // The state before the most recent change, and where that change was.
     let mut prev_mask = 0
@@ -397,12 +435,12 @@ fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
             // The second byte of a run: measure it whole. Long enough, and the
             // prefix ends where the run begins; short, and it changes nothing.
             let start = i - 1
-            let stop = limit.min(start + min_fill_in_segment_bytes())
+            let stop = limit.min(start + MIN_FILL_IN_SEGMENT_BYTES)
             let mut e = i + 1
             while e < stop && data[pos + e] == b {
                 e += 1
             }
-            if e - start >= min_fill_in_segment_bytes() {
+            if e - start >= MIN_FILL_IN_SEGMENT_BYTES {
                 if prev_pos == start {
                     return Segment { len: start, mask: prev_mask, profile: prev_profile }
                 }
@@ -430,7 +468,7 @@ fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
             // whether `b` lowers any profile's lowest literal rank.
             let mut changed = false
             let mut p = -1
-            for q in 0..<num_profiles() {
+            for q in 0..<NUM_PROFILES {
                 let r = RANK[q * 256 + (b as i64)].min(min_donor[q])
                 if r < min_donor[q] {
                     changed = true
@@ -446,7 +484,7 @@ fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
                 prev_mask = mask
                 prev_profile = profile
                 prev_pos = i
-                for q in 0..<num_profiles() {
+                for q in 0..<NUM_PROFILES {
                     min_donor[q] = RANK[q * 256 + (b as i64)].min(min_donor[q])
                 }
                 profile = p
@@ -462,7 +500,7 @@ fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
 // Sections 4.3 and 9: the DP signal and the segment's characters.
 fn push_dp(mut out: Vec[u8], data: Vec[u8], pos: i64, seg: Segment) {
     let payload = ((seg.profile as u64) << 24) | ((seg.mask as u64) << 11) | ((seg.len - 1) as u64)
-    push_group(out, dp_signal_base() + payload, 5)
+    push_group(out, DP_SIGNAL_BASE + payload, 5)
     let donor = donors(seg.profile, seg.mask)
     for i in 0..<seg.len {
         let b = data[pos + i]
@@ -477,11 +515,11 @@ fn push_dp(mut out: Vec[u8], data: Vec[u8], pos: i64, seg: Segment) {
 
 // Section 4.3: `donor[j]` for every set bit `j` of `mask`, 0 elsewhere.
 fn donors(profile: i64, mask: i64) -> Vec[u8] {
-    let mut donor: Vec[u8] = Vec(capacity: rset_len())
+    let mut donor: Vec[u8] = Vec(capacity: RSET_LEN)
     let mut rank = 0
-    for j in 0..<rset_len() {
+    for j in 0..<RSET_LEN {
         if (mask >> j & 1) == 1 {
-            donor.push(RANKED[profile * rset_len() + rank])
+            donor.push(RANKED[profile * RSET_LEN + rank])
             rank += 1
         } else {
             donor.push(0)
@@ -610,6 +648,27 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
     let mut out: Vec[u8] = Vec(capacity: n - n / 5)
     let mut i = 0
     while i < n {
+        // Plain blocks, the common case: five digits, all in Alphabet-N,
+        // below the signal space. Anything else is the general step's.
+        while i + 5 <= n {
+            let v0 = VALUE8[chars[i] as i64]
+            let v1 = VALUE8[chars[i + 1] as i64]
+            let v2 = VALUE8[chars[i + 2] as i64]
+            let v3 = VALUE8[chars[i + 3] as i64]
+            let v4 = VALUE8[chars[i + 4] as i64]
+            if ((v0 | v1 | v2 | v3 | v4) & 128) != 0 {
+                break
+            }
+            let v = (v0 as u64) * 52200625 + (((v1 as u32) * 614125 + (v2 as u32) * 7225 + (v3 as u32) * 85 + (v4 as u32)) as u64)
+            if v >= DP_SIGNAL_BASE {
+                break
+            }
+            out.extend([(v >> 24) as u8, ((v >> 16) & 255) as u8, ((v >> 8) & 255) as u8, (v & 255) as u8])
+            i += 5
+        }
+        if i >= n {
+            break
+        }
         let have = (n - i).min(5)
         if have < 5 {
             // The first character outside Alphabet-N among the group's.
@@ -635,11 +694,11 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
             v = v * 85 + (d as u64)
         }
         i += 5
-        if v >= future_signal_base() {
+        if v >= FUTURE_SIGNAL_BASE {
             throw failure(DecodeErrorKind::UndefinedSignal)
         }
-        if v >= tail_signal_base() {
-            let p = v - tail_signal_base()
+        if v >= TAIL_SIGNAL_BASE {
+            let p = v - TAIL_SIGNAL_BASE
             let zeros = (((p >> 16) & 31) + 1) as i64
             let order = (p >> 21) & 1
             let lit0 = ((p >> 8) & 255) as u8
@@ -655,15 +714,15 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
                 out.push(lit0)
                 out.push(lit1)
             }
-        } else if v >= fill_signal_base() {
-            let p = v - fill_signal_base()
+        } else if v >= FILL_SIGNAL_BASE {
+            let p = v - FILL_SIGNAL_BASE
             let len = ((p & 2047) + 1) as i64
             let byte = ((p >> 11) & 255) as u8
             for z in 0..<len {
                 out.push(byte)
             }
-        } else if v >= dp_signal_base() {
-            let p = v - dp_signal_base()
+        } else if v >= DP_SIGNAL_BASE {
+            let p = v - DP_SIGNAL_BASE
             let len = ((p & 2047) + 1) as i64
             let mask = ((p >> 11) & 8191) as i64
             let profile = ((p >> 24) & 7) as i64
@@ -677,7 +736,7 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
             }
             let donor = donors(profile, mask)
             let r = rset()
-            for j in 0..<rset_len() {
+            for j in 0..<RSET_LEN {
                 if (mask >> j & 1) == 1 {
                     back[donor[j] as i64] = r[j]
                 }
@@ -718,7 +777,7 @@ fn group_value(chars: Bytes, i: i64, count: i64) -> u64 {
 // canonical prefix of the bytes it yields.
 fn decode_final(mut out: Vec[u8], chars: Bytes, i: i64, have: i64) throws {
     let v = group_value(chars, i, have)
-    if v >= dp_signal_base() {
+    if v >= DP_SIGNAL_BASE {
         throw failure(DecodeErrorKind::InvalidFinalBlock)
     }
     let produced = have - 1

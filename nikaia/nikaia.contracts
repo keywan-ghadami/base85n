@@ -72,15 +72,6 @@ panics = true
 touches = []
 signature = "(profile: i64, mask: i64) -> Vec[u8]"
 
-[fn."dp_signal_base"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 4294967296"]
-inferred = ["result == 4294967296"]
-from = ["return"]
-signature = "() -> u64"
-
 [fn."encode"]
 pub = true
 sync = "inferred"
@@ -95,29 +86,11 @@ panics = false
 touches = []
 signature = "(kind: DecodeErrorKind) -> DecodeError"
 
-[fn."fill_signal_base"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 4429185024"]
-inferred = ["result == 4429185024"]
-from = ["return"]
-signature = "() -> u64"
-
 [fn."fill_step"]
 sync = "inferred"
 panics = true
 touches = []
 signature = "(mut out: Vec[u8], data: Vec[u8], pos: i64) -> i64"
-
-[fn."future_signal_base"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 4433903616"]
-inferred = ["result == 4433903616"]
-from = ["return"]
-signature = "() -> u64"
 
 [fn."group_value"]
 sync = "inferred"
@@ -143,83 +116,11 @@ panics = false
 touches = []
 signature = "(c: u8) -> bool"
 
-[fn."max_dp_analysis_bytes"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 2048"]
-inferred = ["result == 2048"]
-from = ["return"]
-signature = "() -> i64"
-
-[fn."max_fill_bytes"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 2048"]
-inferred = ["result == 2048"]
-from = ["return"]
-signature = "() -> i64"
-
-[fn."max_tail_zeros"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 32"]
-inferred = ["result == 32"]
-from = ["return"]
-signature = "() -> i64"
-
 [fn."may_begin"]
 sync = "inferred"
 panics = false
 touches = []
 signature = "(data: Vec[u8], pos: i64) -> bool"
-
-[fn."min_fill_bytes"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 5"]
-inferred = ["result == 5"]
-from = ["return"]
-signature = "() -> i64"
-
-[fn."min_fill_in_segment_bytes"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 16"]
-inferred = ["result == 16"]
-from = ["return"]
-signature = "() -> i64"
-
-[fn."min_passthrough_bytes"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 20"]
-inferred = ["result == 20"]
-from = ["return"]
-signature = "() -> i64"
-
-[fn."min_tail_zeros"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 3"]
-inferred = ["result == 3"]
-from = ["return"]
-signature = "() -> i64"
-
-[fn."num_profiles"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 8"]
-inferred = ["result == 8"]
-from = ["return"]
-signature = "() -> i64"
 
 [fn."offset_of"]
 sync = "inferred"
@@ -227,6 +128,12 @@ panics = false
 touches = []
 views = ["text: borrowed"]
 signature = "(text: String, k: i64) -> i64"
+
+[fn."pair_table"]
+sync = "inferred"
+panics = true
+touches = []
+signature = "() -> Vec[u8]"
 
 [fn."profiles"]
 sync = "inferred"
@@ -239,6 +146,12 @@ sync = "inferred"
 panics = true
 touches = []
 signature = "(mut out: Vec[u8], data: Vec[u8], pos: i64, take: i64)"
+
+[fn."push_blocks"]
+sync = "inferred"
+panics = true
+touches = []
+signature = "(mut out: Vec[u8], data: Vec[u8], from: i64, to: i64)"
 
 [fn."push_dp"]
 sync = "inferred"
@@ -283,15 +196,6 @@ panics = true
 touches = []
 signature = "() -> Vec[i64]"
 
-[fn."rset_len"]
-sync = "inferred"
-panics = false
-touches = []
-ensures = ["result == 13"]
-inferred = ["result == 13"]
-from = ["return"]
-signature = "() -> i64"
-
 [fn."run_at"]
 sync = "inferred"
 panics = false
@@ -304,14 +208,11 @@ panics = true
 touches = []
 signature = "(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment"
 
-[fn."tail_signal_base"]
+[fn."value8_table"]
 sync = "inferred"
-panics = false
+panics = true
 touches = []
-ensures = ["result == 4429709312"]
-inferred = ["result == 4429709312"]
-from = ["return"]
-signature = "() -> u64"
+signature = "() -> Vec[u8]"
 
 [fn."value_table"]
 sync = "inferred"
