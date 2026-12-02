@@ -90,7 +90,7 @@ comptime DP_STOP: i64 = 63
 comptime RSET: Array[u8, 13] = rset()
 // Byte to itself where it is in Alphabet-N, -1 where it is not: a DP
 // segment's characters before its donors are put back.
-comptime BACK: Array[i64, 256] = back_table()
+comptime BACK: Array[i32, 256] = back_table()
 // Value to its Alphabet-N byte.
 comptime DIGIT: Array[u8, 85] = digit_table()
 
@@ -142,13 +142,13 @@ fn dp_class_table() -> Vec[i64] {
     return class
 }
 
-fn back_table() -> Vec[i64] {
-    let mut back: Vec[i64] = []
+fn back_table() -> Vec[i32] {
+    let mut back: Vec[i32] = []
     for b in 0..<256 {
         back.push(-1)
     }
     for c in alphabet().bytes {
-        back[c as i64] = c as i64
+        back[c as i64] = c as i32
     }
     return back
 }
@@ -785,8 +785,6 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
     let n = chars.len()
     // Block mode: four bytes per five characters; a signal may give more.
     let mut out: Vec[u8] = Vec(capacity: n - n / 5)
-    // The DP segments' table, made at the first one.
-    let mut back: Vec[i64] = Vec()
     let mut i = 0
     while i < n {
         // Plain blocks, the common case: five digits, all in Alphabet-N,
@@ -876,46 +874,34 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
             if n - i < len {
                 throw failure(DecodeErrorKind::UnexpectedEndOfStream)
             }
-            // Each Alphabet-N byte as itself, a donor as the R-Set character
-            // it stands for, -1 for a byte outside Alphabet-N; the table is
-            // made once per text and put back after each segment.
-            if back.is_empty() {
-                for b in 0..<256 {
-                    back.push(BACK[b])
-                }
-            }
+            // Each Alphabet-N byte as itself, a donor of this segment as the
+            // R-Set character it stands for, -1 for a byte outside Alphabet-N:
+            // one read per character answers both.
+            let mut back: Array[i32, 256] = BACK
             let donor = donors(profile, mask)
             for j in 0..<RSET_LEN {
                 if (mask >> j & 1) == 1 {
-                    back[donor[j] as i64] = RSET[j] as i64
+                    back[donor[j] as i64] = RSET[j] as i32
                 }
             }
             // The segment's characters in one run, then each checked and each
-            // donor put back as the R-Set character it stands for.
-            // The segment inside the stream (checked above), said here, where
-            // it proves the reads; only a donor needs the table.
+            // donor put back. The segment inside the stream (checked above),
+            // said here, where it proves the reads.
             let from = i.max(0)
             let to = (i + len).min(chars.len())
             let at = out.len() - from
             out.extend(chars[from..<to])
             for g in from..<to {
                 let c = chars[g]
-                if VALUE8[c as i64] >= 128 {
+                let t = back[c as i64]
+                if t < 0 {
                     if raw && is_skipped(c) {
                         return null
                     }
                     throw invalid_at(offset_of(text, g))
                 }
-                if DP_CLASS[c as i64] > RSET_LEN {
-                    let t = back[c as i64]
-                    if t != (c as i64) {
-                        out[at + g] = t.truncating_u8()
-                    }
-                }
-            }
-            for j in 0..<RSET_LEN {
-                if (mask >> j & 1) == 1 {
-                    back[donor[j] as i64] = BACK[donor[j] as i64]
+                if t != (c as i32) {
+                    out[at + g] = t.truncating_u8()
                 }
             }
             i += len
