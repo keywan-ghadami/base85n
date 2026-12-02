@@ -353,33 +353,33 @@ fn may_begin(data: Bytes, pos: i64) -> bool {
     return true
 }
 
-// `may_begin` asked of the eight groups at `q`, `q + 4`, ... `q + 28` at once,
-// thirty-two lanes each: `false` means none of them can begin a Fill or a DP
-// segment. Reads `data[q..<q + 39]`; the caller keeps twenty bytes beyond the
-// last group, so every group's DP test applies.
+// `may_begin` asked of the eight groups at `q`, `q + 4`, ... `q + 28` at once:
+// `false` means none of them can begin a Fill or a DP segment. Each lane is
+// one group's four bytes, least significant first (`simd::load`), so byte 0
+// of a group is the lane's low byte. Reads `data[q..<q + 36]`; the caller
+// keeps twenty bytes beyond the last group, so every group's DP test applies.
 fn groups_may_begin(data: Bytes, q: i64) -> bool {
-    let zero: simd::Fixed[u8, 32] = simd::splat(0)
-    // The lanes where a group starts.
-    let starts: simd::Fixed[u8, 32] = simd::Fixed::from([255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0])
-    let at0: simd::Fixed[u8, 32] = simd::load(data, q)
-    let at1: simd::Fixed[u8, 32] = simd::load(data, q + 1)
-    let at2: simd::Fixed[u8, 32] = simd::load(data, q + 2)
-    // A Fill: a byte equal to the one before it, or a zero two bytes on.
-    let fill = simd::select(at1.eq(at0), starts, zero) | simd::select(at2.eq(zero), starts, zero)
-    if fill.ne(zero).any() {
+    let zero: simd::Fixed[u32, 8] = simd::splat(0)
+    let low: simd::Fixed[u32, 8] = simd::splat(255)
+    let third: simd::Fixed[u32, 8] = simd::splat(0xFF0000)
+    let groups: simd::Fixed[u32, 8] = simd::load(data, q)
+    // A Fill: byte 1 equal to byte 0, or byte 2 zero.
+    if ((groups ^ (groups >> 8)) & low).eq(zero).any() {
         return true
     }
-    // A DP segment: eight bytes in 0x09..=0x7E from a group start.
-    let nine: simd::Fixed[u8, 32] = simd::splat(9)
-    let span: simd::Fixed[u8, 32] = simd::splat(117)
-    let mut run = simd::select(at0.wrapping_sub(nine).le(span), starts, zero)
-    run = run & simd::select(at1.wrapping_sub(nine).le(span), starts, zero)
-    run = run & simd::select(at2.wrapping_sub(nine).le(span), starts, zero)
-    for k in 3..<8 {
-        let at: simd::Fixed[u8, 32] = simd::load(data, q + k)
-        run = run & simd::select(at.wrapping_sub(nine).le(span), starts, zero)
+    if (groups & third).eq(zero).any() {
+        return true
     }
-    return run.ne(zero).any()
+    // A DP segment: the group and the next one all in 0x09..=0x7E, eight
+    // bytes in a row. A byte below 9 sets its top bit in `(x - 9) & !x`, one
+    // above 126 in `(x + 1) | x`, each byte on its own.
+    let next: simd::Fixed[u32, 8] = simd::load(data, q + 4)
+    let tops: simd::Fixed[u32, 8] = simd::splat(0x80808080)
+    let nines: simd::Fixed[u32, 8] = simd::splat(0x09090909)
+    let ones: simd::Fixed[u32, 8] = simd::splat(0x01010101)
+    let out_here = ((groups.wrapping_sub(nines) & !groups) | (groups.wrapping_add(ones) | groups)) & tops
+    let out_next = ((next.wrapping_sub(nines) & !next) | (next.wrapping_add(ones) | next)) & tops
+    return (out_here | out_next).eq(zero).any()
 }
 
 // Section 6.3: `take` bytes (1 to 4) at `pos` as `take + 1` characters, the
