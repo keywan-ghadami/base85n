@@ -49,7 +49,16 @@ sync = "inferred"
 throws = ["DecodeError"]
 panics = true
 touches = []
-signature = "(mut out: Vec[u8], chars: Vec[u8], i: i64, have: i64)"
+signature = "(mut out: Vec[u8], chars: Bytes, i: i64, have: i64)"
+
+[fn."decode_stream"]
+sync = "inferred"
+throws = ["DecodeError"]
+panics = true
+places = true
+touches = []
+views = ["text: borrowed"]
+signature = "(text: String, chars: Bytes) -> Vec[u8]"
 
 [fn."digit_table"]
 sync = "inferred"
@@ -114,7 +123,13 @@ signature = "() -> u64"
 sync = "inferred"
 panics = true
 touches = []
-signature = "(chars: Vec[u8], i: i64, count: i64) -> u64"
+signature = "(chars: Bytes, i: i64, count: i64) -> u64"
+
+[fn."holds_skipped"]
+sync = "inferred"
+panics = true
+touches = []
+signature = "(raw: Bytes) -> bool"
 
 [fn."invalid_at"]
 sync = "inferred"
@@ -154,6 +169,12 @@ ensures = ["result == 32"]
 inferred = ["result == 32"]
 from = ["return"]
 signature = "() -> i64"
+
+[fn."may_begin"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "(data: Vec[u8], pos: i64) -> bool"
 
 [fn."min_fill_bytes"]
 sync = "inferred"
@@ -230,6 +251,12 @@ sync = "inferred"
 panics = false
 touches = []
 signature = "(mut out: Vec[u8], value: u64, count: i64)"
+
+[fn."push_word"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "(mut out: Vec[u8], value: u32)"
 
 [fn."rank_table"]
 sync = "inferred"
