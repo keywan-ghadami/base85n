@@ -80,6 +80,15 @@ comptime PAIR: Array[u8, 14450] = pair_table()
 // Byte to its Alphabet-N value, 128 where it is none: the five values of a
 // group are tested together with one `|`.
 comptime VALUE8: Array[u8, 256] = value8_table()
+// A bit of its own for each byte that is a donor in some profile (22 of
+// them), 0 for every other byte: only a donor can lower a profile's lowest
+// literal rank, and only the first time a scan meets it.
+comptime DONOR_BIT: Array[u64, 256] = donor_bit_table()
+// The R-Set as an array, `RSET[j]` the byte of bit `j`.
+comptime RSET: Array[u8, 13] = rset()
+// Byte to itself where it is in Alphabet-N, -1 where it is not: a DP
+// segment's characters before its donors are put back.
+comptime BACK: Array[i64, 256] = back_table()
 // Value to its Alphabet-N byte.
 comptime DIGIT: Array[u8, 85] = digit_table()
 
@@ -104,6 +113,34 @@ fn value8_table() -> Vec[u8] {
         v += 1
     }
     return value
+}
+
+fn donor_bit_table() -> Vec[u64] {
+    let mut bit: Vec[u64] = []
+    for b in 0..<256 {
+        bit.push(0)
+    }
+    let mut next: u64 = 1
+    for p in profiles() {
+        for c in p.bytes {
+            if bit[c as i64] == 0 {
+                bit[c as i64] = next
+                next = next << 1
+            }
+        }
+    }
+    return bit
+}
+
+fn back_table() -> Vec[i64] {
+    let mut back: Vec[i64] = []
+    for b in 0..<256 {
+        back.push(-1)
+    }
+    for c in alphabet().bytes {
+        back[c as i64] = c as i64
+    }
+    return back
 }
 
 fn ranked_table() -> Vec[u8] {
@@ -171,6 +208,7 @@ fn rank_table() -> Vec[i64] {
 
 // --- Section 8: value and digit conversion ---
 
+@inline(always)
 fn push_group(mut out: Vec[u8], value: u64, count: i64) {
     // The five digits, most significant first; every divisor is a constant.
     let d4 = value % 85
@@ -196,12 +234,14 @@ fn push_group(mut out: Vec[u8], value: u64, count: i64) {
 
 // `push_group` for a whole block, whose value fits 32 bits: the same five
 // digits with 32-bit divisions.
+@inline(always)
 fn push_word(mut out: Vec[u8], value: u32) {
     // Digits 0 and 1, digit 2, digits 3 and 4: three divisions by constants.
     let q = value / 7225
-    let head = (value / 614125) as i64
+    let head = value / 614125
     let tail = (value - q * 7225) as i64
-    let mid = (q - (head as u32) * 85) as i64
+    let mid = (q - head * 85) as i64
+    let head = head as i64
     out.extend([PAIR[2 * head], PAIR[2 * head + 1], DIGIT[mid], PAIR[2 * tail], PAIR[2 * tail + 1]])
 }
 
@@ -270,6 +310,7 @@ pub fn encode(data: Vec[u8]) -> String {
 // `data[pos + 2]` zero (a tail in order 1). A DP segment needs at least
 // `MIN_PASSTHROUGH_BYTES` bytes from Alphabet-N or the R-Set, all of which
 // lie in 0x09..=0x7E, so its first eight do.
+@inline(always)
 fn may_begin(data: Vec[u8], pos: i64) -> bool {
     let n = data.len()
     if pos + 1 < n && data[pos + 1] == data[pos] {
@@ -364,6 +405,7 @@ fn choose_fill(data: Vec[u8], pos: i64) -> Fill {
 
 // Emits the Fill signal step 1 chooses at `pos`, if any; the bytes it
 // covers, 0 where it chose none.
+@inline(never)
 fn fill_step(mut out: Vec[u8], data: Vec[u8], pos: i64) -> i64 {
     let f = choose_fill(data, pos)
     if f.kind == 0 {
@@ -411,6 +453,7 @@ fn viable_profile(min_donor: Vec[i64], k: i64) -> i64 {
 // Section 6.2: the longest prefix at `pos` one profile can carry, ended early
 // by a run of `MIN_FILL_IN_SEGMENT_BYTES` identical bytes, with the state in
 // effect before the byte that ended it.
+@inline(never)
 fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
     let limit = (data.len() - pos).min(MAX_DP_ANALYSIS_BYTES)
     let mut mask = 0
@@ -424,6 +467,8 @@ fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
     for p in 0..<NUM_PROFILES {
         min_donor[p] = RSET_LEN
     }
+    // The donors this scan has met, one bit each.
+    let mut seen: u64 = 0
     // The state before the most recent change, and where that change was.
     let mut prev_mask = 0
     let mut prev_profile = 0
@@ -463,7 +508,14 @@ fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
                 k += 1
                 profile = p
             }
+        } else if DONOR_BIT[b as i64] == 0 || (seen & DONOR_BIT[b as i64]) != 0 {
+            // A literal no profile spends, or one this scan has met: it
+            // lowers no profile's rank, now or again.
+            if VALUE[b as i64] < 0 {
+                break
+            }
         } else if VALUE[b as i64] >= 0 {
+            seen = seen | DONOR_BIT[b as i64]
             // The smallest profile still viable with `b` as a literal, and
             // whether `b` lowers any profile's lowest literal rank.
             let mut changed = false
@@ -498,17 +550,22 @@ fn scan_dp(mut min_donor: Vec[i64], data: Vec[u8], pos: i64) -> Segment {
 }
 
 // Sections 4.3 and 9: the DP signal and the segment's characters.
+@inline(never)
 fn push_dp(mut out: Vec[u8], data: Vec[u8], pos: i64, seg: Segment) {
     let payload = ((seg.profile as u64) << 24) | ((seg.mask as u64) << 11) | ((seg.len - 1) as u64)
     push_group(out, DP_SIGNAL_BASE + payload, 5)
+    // The segment's bytes in one run, then each R-Set character put back as
+    // its donor; a segment without one is done after the copy.
+    let at = out.len()
+    out.extend(data[pos..<pos + seg.len])
+    if seg.mask == 0 {
+        return
+    }
     let donor = donors(seg.profile, seg.mask)
     for i in 0..<seg.len {
-        let b = data[pos + i]
-        let j = RSET_INDEX[b as i64]
+        let j = RSET_INDEX[data[pos + i] as i64]
         if j >= 0 {
-            out.push(donor[j])
-        } else {
-            out.push(b)
+            out[at + i] = donor[j]
         }
     }
 }
@@ -646,6 +703,8 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
     let n = chars.len()
     // Block mode: four bytes per five characters; a signal may give more.
     let mut out: Vec[u8] = Vec(capacity: n - n / 5)
+    // The DP segments' table, made at the first one.
+    let mut back: Vec[i64] = Vec()
     let mut i = 0
     while i < n {
         // Plain blocks, the common case: five digits, all in Alphabet-N,
@@ -663,7 +722,8 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
             if v >= DP_SIGNAL_BASE {
                 break
             }
-            out.extend([(v >> 24) as u8, ((v >> 16) & 255) as u8, ((v >> 8) & 255) as u8, (v & 255) as u8])
+            let w = v.truncating_u32()
+            out.extend([(w >> 24).truncating_u8(), (w >> 16).truncating_u8(), (w >> 8).truncating_u8(), w.truncating_u8()])
             i += 5
         }
         if i >= n {
@@ -729,24 +789,31 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
             if n - i < len {
                 throw failure(DecodeErrorKind::UnexpectedEndOfStream)
             }
-            // Each byte as itself, a donor as the R-Set character it stands for.
-            let mut back: Vec[u8] = Vec(capacity: 256)
-            for b in 0..<256 {
-                back.push(b as u8)
+            // Each Alphabet-N byte as itself, a donor as the R-Set character
+            // it stands for, -1 for a byte outside Alphabet-N; the table is
+            // made once per text and put back after each segment.
+            if back.is_empty() {
+                for b in 0..<256 {
+                    back.push(BACK[b])
+                }
             }
             let donor = donors(profile, mask)
-            let r = rset()
             for j in 0..<RSET_LEN {
                 if (mask >> j & 1) == 1 {
-                    back[donor[j] as i64] = r[j]
+                    back[donor[j] as i64] = RSET[j] as i64
                 }
             }
             for g in 0..<len {
-                let c = chars[i + g]
-                if VALUE[c as i64] < 0 {
+                let t = back[chars[i + g] as i64]
+                if t < 0 {
                     throw invalid_at(offset_of(text, i + g))
                 }
-                out.push(back[c as i64])
+                out.push(t.truncating_u8())
+            }
+            for j in 0..<RSET_LEN {
+                if (mask >> j & 1) == 1 {
+                    back[donor[j] as i64] = BACK[donor[j] as i64]
+                }
             }
             i += len
         } else {

@@ -28,6 +28,12 @@ panics = false
 touches = []
 signature = "() -> ref String"
 
+[fn."back_table"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "() -> Vec[i64]"
+
 [fn."choose_fill"]
 sync = "inferred"
 panics = true
@@ -66,6 +72,12 @@ panics = false
 touches = []
 signature = "() -> Vec[u8]"
 
+[fn."donor_bit_table"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "() -> Vec[u64]"
+
 [fn."donors"]
 sync = "inferred"
 panics = true
@@ -84,7 +96,7 @@ sync = "inferred"
 keeps = ["kind"]
 panics = false
 touches = []
-signature = "(kind: DecodeErrorKind) -> DecodeError"
+signature = "(keep kind: DecodeErrorKind) -> DecodeError"
 
 [fn."fill_step"]
 sync = "inferred"
@@ -167,7 +179,7 @@ signature = "(mut out: Vec[u8], value: u64, count: i64)"
 
 [fn."push_word"]
 sync = "inferred"
-panics = false
+panics = true
 touches = []
 signature = "(mut out: Vec[u8], value: u32)"
 

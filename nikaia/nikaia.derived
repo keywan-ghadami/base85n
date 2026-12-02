@@ -7,4 +7,4 @@ toolchain = "nikaia 0.1.0"
 inference = "stage0-signatures+sync-bodies+throws-bodies+sharing-bodies+provenance-bodies"
 
 [sources]
-"main.nika" = "a220c489e2a2a11e7e63977b65d9f8dda55223c6e49c164df17beb8200fd6fb4"
+"main.nika" = "06835025ac1aac71b4b56809b2efdd1b3de2a98e72a87c80a969ca08e3f19234"
