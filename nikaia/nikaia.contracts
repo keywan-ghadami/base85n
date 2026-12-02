@@ -22,6 +22,12 @@ panics = false
 touches = []
 signature = "(ref self) -> String"
 
+[fn."account"]
+sync = "inferred"
+panics = true
+touches = []
+signature = "(mut st: DpState, mut min_donor: Vec[i64], class: i64, b: u8, i: i64) -> bool"
+
 [fn."alphabet"]
 sync = "inferred"
 panics = false
@@ -72,17 +78,17 @@ panics = false
 touches = []
 signature = "() -> Vec[u8]"
 
-[fn."donor_bit_table"]
-sync = "inferred"
-panics = false
-touches = []
-signature = "() -> Vec[u64]"
-
 [fn."donors"]
 sync = "inferred"
 panics = true
 touches = []
 signature = "(profile: i64, mask: i64) -> Vec[u8]"
+
+[fn."dp_class_table"]
+sync = "inferred"
+panics = true
+touches = []
+signature = "() -> Vec[i64]"
 
 [fn."encode"]
 pub = true
@@ -263,6 +269,13 @@ copies = true
 [type."DecodeErrorKind"]
 pub = true
 variants = ["InvalidCharacter", "UnexpectedEndOfStream", "UndefinedSignal", "InvalidFinalBlock"]
+compares = true
+equates = true
+hashes = true
+copies = true
+
+[type."DpState"]
+fields = ["mask: i64", "k: i64", "profile: i64", "prev_mask: i64", "prev_profile: i64", "prev_pos: i64"]
 compares = true
 equates = true
 hashes = true

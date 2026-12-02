@@ -80,10 +80,12 @@ comptime PAIR: Array[u8, 14450] = pair_table()
 // Byte to its Alphabet-N value, 128 where it is none: the five values of a
 // group are tested together with one `|`.
 comptime VALUE8: Array[u8, 256] = value8_table()
-// A bit of its own for each byte that is a donor in some profile (22 of
-// them), 0 for every other byte: only a donor can lower a profile's lowest
-// literal rank, and only the first time a scan meets it.
-comptime DONOR_BIT: Array[u64, 256] = donor_bit_table()
+// What a byte is to a DP scan: 0 a character of Alphabet-N no profile
+// spends, `1 + j` the R-Set character of bit `j`, from 14 on a donor (each its
+// own class: only the first time a scan meets it can it change the state),
+// and `DP_STOP` a byte no segment can carry.
+comptime DP_CLASS: Array[i64, 256] = dp_class_table()
+comptime DP_STOP: i64 = 63
 // The R-Set as an array, `RSET[j]` the byte of bit `j`.
 comptime RSET: Array[u8, 13] = rset()
 // Byte to itself where it is in Alphabet-N, -1 where it is not: a DP
@@ -115,21 +117,29 @@ fn value8_table() -> Vec[u8] {
     return value
 }
 
-fn donor_bit_table() -> Vec[u64] {
-    let mut bit: Vec[u64] = []
+fn dp_class_table() -> Vec[i64] {
+    let mut class: Vec[i64] = []
     for b in 0..<256 {
-        bit.push(0)
+        class.push(63)
     }
-    let mut next: u64 = 1
+    for c in alphabet().bytes {
+        class[c as i64] = 0
+    }
+    let mut j = 1
+    for c in rset() {
+        class[c as i64] = j
+        j += 1
+    }
+    let mut next = 14
     for p in profiles() {
         for c in p.bytes {
-            if bit[c as i64] == 0 {
-                bit[c as i64] = next
-                next = next << 1
+            if class[c as i64] == 0 {
+                class[c as i64] = next
+                next += 1
             }
         }
     }
-    return bit
+    return class
 }
 
 fn back_table() -> Vec[i64] {
@@ -496,10 +506,10 @@ fn viable_profile(min_donor: Vec[i64], k: i64) -> i64 {
 // effect before the byte that ended it.
 @inline(never)
 fn scan_dp(mut min_donor: Vec[i64], data: Bytes, pos: i64) -> Segment {
-    let limit = (data.len() - pos).min(MAX_DP_ANALYSIS_BYTES)
-    let mut mask = 0
-    let mut k = 0
-    let mut profile = 0
+    // The scan's bytes, `data[at..<at + limit]`: said here, where it proves
+    // every read of the loop.
+    let at = pos.max(0)
+    let limit = (data.len() - at).min(MAX_DP_ANALYSIS_BYTES)
     if min_donor.is_empty() {
         for p in 0..<NUM_PROFILES {
             min_donor.push(RSET_LEN)
@@ -508,86 +518,108 @@ fn scan_dp(mut min_donor: Vec[i64], data: Bytes, pos: i64) -> Segment {
     for p in 0..<NUM_PROFILES {
         min_donor[p] = RSET_LEN
     }
-    // The donors this scan has met, one bit each.
-    let mut seen: u64 = 0
-    // The state before the most recent change, and where that change was.
-    let mut prev_mask = 0
-    let mut prev_profile = 0
-    let mut prev_pos = -1
+    let mut st = DpState { mask: 0, k: 0, profile: 0, prev_mask: 0, prev_profile: 0, prev_pos: -1 }
+    // The classes this scan has accounted for, one bit each (`DP_CLASS`). A
+    // byte no profile spends is accounted for from the start, so that one
+    // test settles nearly every byte: its class's bit is set, nothing changes.
+    // The loop holds only this, the position and the byte before; what a new
+    // class changes is `account`'s.
+    let mut seen: u64 = 1
+    // The byte before, -1 before the first: no byte equals it.
+    let mut prev = -1
     let mut i = 0
     while i < limit {
-        let b = data[pos + i]
-        if i > 0 && b == data[pos + i - 1] {
+        let b = data[at + i]
+        if (b as i64) == prev {
             // The second byte of a run: measure it whole. Long enough, and the
             // prefix ends where the run begins; short, and it changes nothing.
             let start = i - 1
             let stop = limit.min(start + MIN_FILL_IN_SEGMENT_BYTES)
             let mut e = i + 1
-            while e < stop && data[pos + e] == b {
+            while e < stop && data[at + e] == b {
                 e += 1
             }
             if e - start >= MIN_FILL_IN_SEGMENT_BYTES {
-                if prev_pos == start {
-                    return Segment { len: start, mask: prev_mask, profile: prev_profile }
+                if st.prev_pos == start {
+                    return Segment { len: start, mask: st.prev_mask, profile: st.prev_profile }
                 }
-                return Segment { len: start, mask: mask, profile: profile }
+                return Segment { len: start, mask: st.mask, profile: st.profile }
             }
             i = e
             continue
         }
-        let j = RSET_INDEX[b as i64]
-        if j >= 0 {
-            if (mask >> j & 1) == 0 {
-                let p = viable_profile(min_donor, k + 1)
-                if p < 0 {
-                    break
-                }
-                prev_mask = mask
-                prev_profile = profile
-                prev_pos = i
-                mask = mask | (1 << j)
-                k += 1
-                profile = p
-            }
-        } else if DONOR_BIT[b as i64] == 0 || (seen & DONOR_BIT[b as i64]) != 0 {
-            // A literal no profile spends, or one this scan has met: it
-            // lowers no profile's rank, now or again.
-            if VALUE[b as i64] < 0 {
+        let class = DP_CLASS[b as i64]
+        if ((seen >> class) & 1) == 0 {
+            if !account(st, min_donor, class, b, i) {
                 break
             }
-        } else if VALUE[b as i64] >= 0 {
-            seen = seen | DONOR_BIT[b as i64]
-            // The smallest profile still viable with `b` as a literal, and
-            // whether `b` lowers any profile's lowest literal rank.
-            let mut changed = false
-            let mut p = -1
-            for q in 0..<NUM_PROFILES {
-                let r = RANK[q * 256 + (b as i64)].min(min_donor[q])
-                if r < min_donor[q] {
-                    changed = true
-                }
-                if p < 0 && r >= k {
-                    p = q
-                }
-            }
-            if changed {
-                if p < 0 {
-                    break
-                }
-                prev_mask = mask
-                prev_profile = profile
-                prev_pos = i
-                for q in 0..<NUM_PROFILES {
-                    min_donor[q] = RANK[q * 256 + (b as i64)].min(min_donor[q])
-                }
-                profile = p
-            }
-        } else {
-            break
+            seen = seen | (1 << class)
         }
+        prev = b as i64
         i += 1
     }
-    return Segment { len: i, mask: mask, profile: profile }
+    return Segment { len: i, mask: st.mask, profile: st.profile }
+}
+
+// What a DP scan tracks besides the classes it has met (section 6.2), and the
+// state before its most recent change, with where that change was.
+struct DpState {
+    mask: i64,
+    k: i64,
+    profile: i64,
+    prev_mask: i64,
+    prev_profile: i64,
+    prev_pos: i64,
+}
+
+// A class the scan meets for the first time, at `i`: whether the segment can
+// carry it, and the state it leaves.
+@inline(never)
+fn account(mut st: DpState, mut min_donor: Vec[i64], class: i64, b: u8, i: i64) -> bool {
+    if class == DP_STOP {
+        return false
+    }
+    if class <= RSET_LEN {
+        // An R-Set character, spending one more donor.
+        let p = viable_profile(min_donor, st.k + 1)
+        if p < 0 {
+            return false
+        }
+        st.prev_mask = st.mask
+        st.prev_profile = st.profile
+        st.prev_pos = i
+        st.mask = st.mask | (1 << (class - 1))
+        st.k += 1
+        st.profile = p
+        return true
+    }
+    // A donor met as a literal: the profiles whose lowest literal rank it
+    // lowers, and the smallest one still viable.
+    let mut changed = false
+    let mut p = -1
+    for q in 0..<NUM_PROFILES {
+        let r = RANK[q * 256 + (b as i64)].min(min_donor[q])
+        if r < min_donor[q] {
+            changed = true
+        }
+        if p < 0 && r >= st.k {
+            p = q
+        }
+    }
+    if !changed {
+        return true
+    }
+    if p < 0 {
+        return false
+    }
+    st.prev_mask = st.mask
+    st.prev_profile = st.profile
+    st.prev_pos = i
+    for q in 0..<NUM_PROFILES {
+        min_donor[q] = RANK[q * 256 + (b as i64)].min(min_donor[q])
+    }
+    st.profile = p
+    return true
 }
 
 // Sections 4.3 and 9: the DP signal and the segment's characters.
@@ -597,14 +629,18 @@ fn push_dp(mut out: Vec[u8], data: Bytes, pos: i64, seg: Segment) {
     push_group(out, DP_SIGNAL_BASE + payload, 5)
     // The segment's bytes in one run, then each R-Set character put back as
     // its donor; a segment without one is done after the copy.
-    let at = out.len()
-    out.extend(data[pos..<pos + seg.len])
+    // The segment inside the data, which the scan keeps it; said here, where
+    // it proves the reads.
+    let from = pos.max(0)
+    let to = (pos + seg.len).min(data.len())
+    let at = out.len() - from
+    out.extend(data[from..<to])
     if seg.mask == 0 {
         return
     }
     let donor = donors(seg.profile, seg.mask)
-    for i in 0..<seg.len {
-        let j = RSET_INDEX[data[pos + i] as i64]
+    for i in from..<to {
+        let j = RSET_INDEX[data[i] as i64]
         if j >= 0 {
             out[at + i] = donor[j]
         }
@@ -846,16 +882,22 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
             }
             // The segment's characters in one run, then each checked and each
             // donor put back as the R-Set character it stands for.
-            let at = out.len()
-            out.extend(chars[i..<i + len])
-            for g in 0..<len {
-                let c = chars[i + g]
-                let t = back[c as i64]
-                if t < 0 {
-                    throw invalid_at(offset_of(text, i + g))
+            // The segment inside the stream (checked above), said here, where
+            // it proves the reads; only a donor needs the table.
+            let from = i.max(0)
+            let to = (i + len).min(chars.len())
+            let at = out.len() - from
+            out.extend(chars[from..<to])
+            for g in from..<to {
+                let c = chars[g]
+                if VALUE8[c as i64] >= 128 {
+                    throw invalid_at(offset_of(text, g))
                 }
-                if t != (c as i64) {
-                    out[at + g] = t.truncating_u8()
+                if DP_CLASS[c as i64] > RSET_LEN {
+                    let t = back[c as i64]
+                    if t != (c as i64) {
+                        out[at + g] = t.truncating_u8()
+                    }
                 }
             }
             for j in 0..<RSET_LEN {
