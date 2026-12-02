@@ -63,6 +63,15 @@ panics = true
 touches = []
 signature = "(mut out: Vec[u8], chars: Bytes, i: i64, have: i64)"
 
+[fn."decode_skipping"]
+sync = "inferred"
+throws = ["DecodeError"]
+panics = true
+places = true
+touches = []
+views = ["text: borrowed"]
+signature = "(text: String) -> Vec[u8]"
+
 [fn."decode_stream"]
 sync = "inferred"
 throws = ["DecodeError"]
@@ -70,7 +79,7 @@ panics = true
 places = true
 touches = []
 views = ["text: borrowed"]
-signature = "(text: String, chars: Bytes) -> Vec[u8]"
+signature = "(text: String, chars: Bytes, raw: bool) -> Vec[u8]?"
 
 [fn."digit_table"]
 sync = "inferred"
@@ -121,12 +130,6 @@ sync = "inferred"
 panics = true
 touches = []
 signature = "(data: Bytes, q: i64) -> bool"
-
-[fn."holds_skipped"]
-sync = "inferred"
-panics = true
-touches = []
-signature = "(raw: Bytes) -> bool"
 
 [fn."invalid_at"]
 sync = "inferred"

@@ -735,48 +735,35 @@ fn offset_of(text: String, k: i64) -> i64 {
 /// Decode a Base85N text back into its bytes. Space, TAB, LF and CR are not
 /// significant and are skipped wherever they stand (section 7.1).
 pub fn decode(text: String) -> Vec[u8] throws {
-    // Section 7.1: the logical stream. A text without a space, TAB, LF or CR
-    // is its own stream and is read where it stands; `offset_of` finds a
-    // character's byte offset again when an error needs it.
-    if !holds_skipped(text.bytes) {
-        return decode_stream(text, text.bytes)
+    // Section 7.1: the logical stream. A text is read where it stands until
+    // a byte the section skips turns up, which nearly no text holds; then
+    // the stream without them is made and read from the start. `offset_of`
+    // finds a character's byte offset again when an error needs it.
+    let direct = decode_stream(text, text.bytes, true)
+    if direct == null {
+        return decode_skipping(text)
     }
+    return direct
+}
+
+// The text without the bytes section 7.1 skips, read as the stream.
+fn decode_skipping(text: String) -> Vec[u8] throws {
     let mut kept: Vec[u8] = Vec(capacity: text.len())
     for c in text.bytes {
         if !is_skipped(c) {
             kept.push(c)
         }
     }
-    return decode_stream(text, Bytes(kept))
-}
-
-// Whether `raw` holds a byte that section 7.1 skips: sixteen bytes at a time,
-// asking whether any is at most 32, where the four skipped bytes and the
-// other control bytes lie; a control byte other than those four sends the
-// text the long way, where it is refused as invalid all the same.
-fn holds_skipped(raw: Bytes) -> bool {
-    let n = raw.len()
-    let space: simd::Fixed[u8, 16] = simd::splat(32)
-    let mut at = 0
-    while at + 16 <= n {
-        let v: simd::Fixed[u8, 16] = simd::load(raw, at)
-        if v.le(space).any() {
-            return true
-        }
-        at += 16
-    }
-    while at < n {
-        if raw[at] <= 32 {
-            return true
-        }
-        at += 1
-    }
-    return false
+    // Not raw: a skipped byte is not among them, so the read ends with the
+    // stream's bytes or an error.
+    return decode_stream(text, Bytes(kept), false) ?? []
 }
 
 // Sections 7.2 to 7.5 over the logical stream `chars`; `text` only for the
 // offset of an invalid character.
-fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
+// `raw`: `chars` is the text as it stands, and a byte section 7.1 skips ends
+// the read with null instead of an error.
+fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
     let n = chars.len()
     // Block mode: four bytes per five characters; a signal may give more.
     let mut out: Vec[u8] = Vec(capacity: n - n / 5)
@@ -811,6 +798,9 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
             // The first character outside Alphabet-N among the group's.
             for g in 0..<have {
                 if VALUE[chars[i + g] as i64] < 0 {
+                    if raw && is_skipped(chars[i + g]) {
+                        return null
+                    }
                     throw invalid_at(offset_of(text, i + g))
                 }
             }
@@ -826,6 +816,9 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
         for g in 0..<5 {
             let d = VALUE[chars[i + g] as i64]
             if d < 0 {
+                if raw && is_skipped(chars[i + g]) {
+                    return null
+                }
                 throw invalid_at(offset_of(text, i + g))
             }
             v = v * 85 + (d as u64)
@@ -891,6 +884,9 @@ fn decode_stream(text: String, chars: Bytes) -> Vec[u8] throws {
             for g in from..<to {
                 let c = chars[g]
                 if VALUE8[c as i64] >= 128 {
+                    if raw && is_skipped(c) {
+                        return null
+                    }
                     throw invalid_at(offset_of(text, g))
                 }
                 if DP_CLASS[c as i64] > RSET_LEN {
