@@ -259,6 +259,28 @@ fn push_blocks(mut out: Vec[u8], data: Bytes, from: i64, to: i64) {
     // where it proves the four reads of every block.
     let end = to.min(data.len())
     let mut p = from.max(0)
+    // Four blocks at a time, twenty characters appended at once: the room is
+    // checked and the length set once per four.
+    while p + 16 <= end {
+        let v0 = ((data[p] as u32) << 24) | ((data[p + 1] as u32) << 16) | ((data[p + 2] as u32) << 8) | (data[p + 3] as u32)
+        let h0 = (v0 / 614125) as i64
+        let m0 = ((v0 / 7225) % 85) as i64
+        let t0 = (v0 % 7225) as i64
+        let v1 = ((data[p + 4] as u32) << 24) | ((data[p + 5] as u32) << 16) | ((data[p + 6] as u32) << 8) | (data[p + 7] as u32)
+        let h1 = (v1 / 614125) as i64
+        let m1 = ((v1 / 7225) % 85) as i64
+        let t1 = (v1 % 7225) as i64
+        let v2 = ((data[p + 8] as u32) << 24) | ((data[p + 9] as u32) << 16) | ((data[p + 10] as u32) << 8) | (data[p + 11] as u32)
+        let h2 = (v2 / 614125) as i64
+        let m2 = ((v2 / 7225) % 85) as i64
+        let t2 = (v2 % 7225) as i64
+        let v3 = ((data[p + 12] as u32) << 24) | ((data[p + 13] as u32) << 16) | ((data[p + 14] as u32) << 8) | (data[p + 15] as u32)
+        let h3 = (v3 / 614125) as i64
+        let m3 = ((v3 / 7225) % 85) as i64
+        let t3 = (v3 % 7225) as i64
+        out.extend([PAIR[2 * h0], PAIR[2 * h0 + 1], DIGIT[m0], PAIR[2 * t0], PAIR[2 * t0 + 1], PAIR[2 * h1], PAIR[2 * h1 + 1], DIGIT[m1], PAIR[2 * t1], PAIR[2 * t1 + 1], PAIR[2 * h2], PAIR[2 * h2 + 1], DIGIT[m2], PAIR[2 * t2], PAIR[2 * t2 + 1], PAIR[2 * h3], PAIR[2 * h3 + 1], DIGIT[m3], PAIR[2 * t3], PAIR[2 * t3 + 1]])
+        p += 16
+    }
     while p + 4 <= end {
         let v = ((data[p] as u32) << 24) | ((data[p + 1] as u32) << 16) | ((data[p + 2] as u32) << 8) | (data[p + 3] as u32)
         push_word(out, v)
