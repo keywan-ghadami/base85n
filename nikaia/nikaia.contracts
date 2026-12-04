@@ -84,12 +84,6 @@ panics = false
 touches = []
 signature = "() -> Vec[u8]"
 
-[fn."donors"]
-sync = "inferred"
-panics = true
-touches = []
-signature = "(profile: i64, mask: i64) -> Vec[u8]"
-
 [fn."dp_class_table"]
 sync = "inferred"
 panics = true
@@ -115,6 +109,12 @@ sync = "inferred"
 panics = true
 touches = []
 signature = "(mut out: Vec[u8], data: Bytes, pos: i64) -> i64"
+
+[fn."group_digits"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "(value: u64) -> Array[u8, 5]"
 
 [fn."group_value"]
 sync = "inferred"
@@ -181,7 +181,7 @@ signature = "(mut out: Vec[u8], data: Bytes, from: i64, to: i64)"
 sync = "inferred"
 panics = true
 touches = []
-signature = "(mut out: Vec[u8], data: Bytes, pos: i64, seg: Segment)"
+signature = "(mut out: Vec[u8], data: Bytes, pos: i64, seg: Segment, xlat: Array[u8, 256])"
 
 [fn."push_group"]
 sync = "inferred"
@@ -214,12 +214,6 @@ panics = false
 touches = []
 signature = "() -> Vec[u8]"
 
-[fn."rset_index_table"]
-sync = "inferred"
-panics = true
-touches = []
-signature = "() -> Vec[i64]"
-
 [fn."run_at"]
 sync = "inferred"
 panics = false
@@ -231,6 +225,12 @@ sync = "inferred"
 panics = true
 touches = []
 signature = "(mut min_donor: Vec[i64], data: Bytes, pos: i64) -> Segment"
+
+[fn."substitution"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "(mut xlat: Array[u8, 256], profile: i64, mask: i64)"
 
 [fn."value8_table"]
 sync = "inferred"

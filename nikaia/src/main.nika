@@ -67,8 +67,6 @@ comptime FUTURE_SIGNAL_BASE: u64 = 4433903616
 
 // Byte to its Alphabet-N value, -1 where it is none.
 comptime VALUE: Array[i64, 256] = value_table()
-// Byte to its R-Set index, -1 where it is none.
-comptime RSET_INDEX: Array[i64, 256] = rset_index_table()
 // `RANK[p * 256 + b]`: the rank of byte `b` in profile `p`, 13 where `b` is
 // not in that profile.
 comptime RANK: Array[i64, 2048] = rank_table()
@@ -185,19 +183,6 @@ fn value_table() -> Vec[i64] {
     return value
 }
 
-fn rset_index_table() -> Vec[i64] {
-    let mut index: Vec[i64] = []
-    for b in 0..<256 {
-        index.push(-1)
-    }
-    let mut j = 0
-    for c in rset() {
-        index[c as i64] = j
-        j += 1
-    }
-    return index
-}
-
 fn rank_table() -> Vec[i64] {
     let mut rank: Vec[i64] = []
     for p in profiles() {
@@ -241,6 +226,20 @@ fn push_group(mut out: Vec[u8], value: u64, count: i64) {
     if count > 4 {
         out.push(DIGIT[d4 as i64])
     }
+}
+
+// The five digits of a group's value, most significant first.
+@inline(always)
+fn group_digits(value: u64) -> Array[u8, 5] {
+    let d4 = value % 85
+    let v3 = value / 85
+    let d3 = v3 % 85
+    let v2 = v3 / 85
+    let d2 = v2 % 85
+    let v1 = v2 / 85
+    let d1 = v1 % 85
+    let d0 = (v1 / 85) % 85
+    return [DIGIT[d0 as i64], DIGIT[d1 as i64], DIGIT[d2 as i64], DIGIT[d3 as i64], DIGIT[d4 as i64]]
 }
 
 // `push_group` for a whole block, whose value fits 32 bits: the same five
@@ -301,6 +300,12 @@ pub fn encode(data: Bytes) -> String {
     // calls so that no call allocates; made at the first scan, which hashes
     // and other binary input never reach.
     let mut min_donor: Vec[i64] = Vec()
+    // The substitution of the last DP segment, each byte a segment can carry
+    // to the character written for it, and the profile and mask it was made
+    // for: segments in a row mostly share them, and a table is made only
+    // where they change. -1 is no key: the first segment makes its table.
+    let mut xlat: Array[u8, 256] = [0; 256]
+    let mut xlat_key = -1
     let mut pos = 0
     while pos < n {
         // Four bytes that can begin neither a Fill nor a DP segment are a
@@ -334,7 +339,12 @@ pub fn encode(data: Bytes) -> String {
         if n - pos >= MIN_PASSTHROUGH_BYTES {
             let seg = scan_dp(min_donor, data, pos)
             if seg.len >= MIN_PASSTHROUGH_BYTES {
-                push_dp(out, data, pos, seg)
+                let key = (seg.profile << 16) | seg.mask
+                if key != xlat_key {
+                    substitution(xlat, seg.profile, seg.mask)
+                    xlat_key = key
+                }
+                push_dp(out, data, pos, seg, xlat)
                 pos += seg.len
                 continue
             }
@@ -645,44 +655,40 @@ fn account(mut st: DpState, mut min_donor: Vec[i64], class: i64, b: u8, i: i64) 
     return true
 }
 
-// Sections 4.3 and 9: the DP signal and the segment's characters.
+// Sections 4.3 and 9: the DP signal and the segment's characters, each
+// written as `xlat` gives it.
 @inline(never)
-fn push_dp(mut out: Vec[u8], data: Bytes, pos: i64, seg: Segment) {
-    let payload = ((seg.profile as u64) << 24) | ((seg.mask as u64) << 11) | ((seg.len - 1) as u64)
-    push_group(out, DP_SIGNAL_BASE + payload, 5)
-    // The segment's bytes in one run, then each R-Set character put back as
-    // its donor; a segment without one is done after the copy.
+fn push_dp(mut out: Vec[u8], data: Bytes, pos: i64, seg: Segment, xlat: Array[u8, 256]) {
     // The segment inside the data, which the scan keeps it; said here, where
     // it proves the reads.
     let from = pos.max(0)
-    let to = (pos + seg.len).min(data.len())
-    let at = out.len() - from
-    out.extend(data[from..<to])
-    if seg.mask == 0 {
-        return
-    }
-    let donor = donors(seg.profile, seg.mask)
+    let to = (pos + seg.len).min(data.len()).max(from)
+    // The signal's five characters and one per byte: the room is made once,
+    // and every append below is inside it.
+    out.reserve(5 + (to - from))
+    let payload = ((seg.profile as u64) << 24) | ((seg.mask as u64) << 11) | ((seg.len - 1) as u64)
+    out.extend(group_digits(DP_SIGNAL_BASE + payload))
     for i in from..<to {
-        let j = RSET_INDEX[data[i] as i64]
-        if j >= 0 {
-            out[at + i] = donor[j]
-        }
+        out.push(xlat[data[i] as i64])
     }
 }
 
-// Section 4.3: `donor[j]` for every set bit `j` of `mask`, 0 elsewhere.
-fn donors(profile: i64, mask: i64) -> Vec[u8] {
-    let mut donor: Vec[u8] = Vec(capacity: RSET_LEN)
+// Section 4.3: the substitution of a segment of `profile` and `mask`, made in
+// `xlat`: each byte of Alphabet-N to itself, the R-Set character of each set
+// bit `j` of `mask` to its donor, the profile's donor of the next rank.
+@inline(never)
+fn substitution(mut xlat: Array[u8, 256], profile: i64, mask: i64) {
+    xlat = BACK
+    // A profile is one of eight, which the scan keeps it; said here, where it
+    // proves the reads of `RANKED`.
+    let p = profile & 7
     let mut rank = 0
     for j in 0..<RSET_LEN {
         if (mask >> j & 1) == 1 {
-            donor.push(RANKED[profile * RSET_LEN + rank])
+            xlat[RSET[j] as i64] = RANKED[p * RSET_LEN + rank]
             rank += 1
-        } else {
-            donor.push(0)
         }
     }
-    return donor
 }
 
 // --- Section 10: errors ---
