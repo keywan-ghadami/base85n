@@ -219,6 +219,12 @@ panics = false
 touches = []
 signature = "() -> Vec[u8]"
 
+[fn."representable_table"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "() -> Vec[u8]"
+
 [fn."rset"]
 sync = "inferred"
 panics = false

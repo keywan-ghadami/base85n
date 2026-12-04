@@ -85,6 +85,9 @@ comptime VALUE8: Array[u8, 256] = value8_table()
 // and `DP_STOP` a byte no segment can carry.
 comptime DP_CLASS: Array[i64, 256] = dp_class_table()
 comptime DP_STOP: i64 = 63
+// 1 for a byte a DP segment can carry, of Alphabet-N or the R-Set, 0 for one
+// that ends any segment.
+comptime IS_REPRESENTABLE: Array[u8, 256] = representable_table()
 // The R-Set as an array, `RSET[j]` the byte of bit `j`.
 comptime RSET: Array[u8, 13] = rset()
 // Byte to itself where it is in Alphabet-N, 0 where it is not (no
@@ -140,6 +143,20 @@ fn dp_class_table() -> Vec[i64] {
         }
     }
     return class
+}
+
+fn representable_table() -> Vec[u8] {
+    let mut representable: Vec[u8] = []
+    for b in 0..<256 {
+        representable.push(0)
+    }
+    for c in alphabet().bytes {
+        representable[c as i64] = 1
+    }
+    for c in rset() {
+        representable[c as i64] = 1
+    }
+    return representable
 }
 
 fn back_table() -> Vec[u8] {
@@ -357,30 +374,45 @@ pub fn encode(data: Bytes) -> String {
 }
 
 // Whether the bytes at `pos` could begin a Fill or a DP segment; `false` is a
-// fact, `true` leaves it to steps 1 to 3. Every Fill needs `data[pos + 1]`
-// equal to `data[pos]` (a solid run, or a tail of zeros in order 0) or
-// `data[pos + 2]` zero (a tail in order 1). A DP segment needs at least
-// `MIN_PASSTHROUGH_BYTES` bytes from Alphabet-N or the R-Set, all of which
-// lie in 0x09..=0x7E, so its first eight do.
+// fact, `true` leaves it to steps 1 to 3. A Fill needs a run of
+// `MIN_FILL_BYTES` equal bytes, or `MIN_TAIL_ZEROS` zeros at `pos` or at
+// `pos + 2`, and both tails have a zero at `pos + 2`; a DP segment needs
+// `MIN_PASSTHROUGH_BYTES` bytes a segment can carry. Each test is exact; only
+// what follows a segment's first twenty bytes is left to the steps.
 @inline(always)
 fn may_begin(data: Bytes, pos: i64) -> bool {
     let n = data.len()
-    if pos + 1 < n && data[pos + 1] == data[pos] {
-        return true
-    }
     if pos + 2 < n && data[pos + 2] == 0 {
-        return true
+        if data[pos] == 0 && data[pos + 1] == 0 {
+            return true
+        }
+        if pos + 4 < n && data[pos + 3] == 0 && data[pos + 4] == 0 {
+            return true
+        }
+    }
+    if pos + 1 < n && data[pos + 1] == data[pos] {
+        let b = data[pos]
+        let limit = (n - pos).min(MIN_FILL_BYTES)
+        let mut e = 2
+        while e < limit && data[pos + e] == b {
+            e += 1
+        }
+        if e >= MIN_FILL_BYTES {
+            return true
+        }
     }
     if n - pos < MIN_PASSTHROUGH_BYTES {
         return false
     }
-    for k in 0..<8 {
-        let b = data[pos + k]
-        if b < 9 || b > 126 {
-            return false
-        }
+    // The first four together, one test for them; then the rest in turn.
+    if (IS_REPRESENTABLE[data[pos] as i64] & IS_REPRESENTABLE[data[pos + 1] as i64] & IS_REPRESENTABLE[data[pos + 2] as i64] & IS_REPRESENTABLE[data[pos + 3] as i64]) == 0 {
+        return false
     }
-    return true
+    let mut e = 4
+    while e < MIN_PASSTHROUGH_BYTES && IS_REPRESENTABLE[data[pos + e] as i64] != 0 {
+        e += 1
+    }
+    return e >= MIN_PASSTHROUGH_BYTES
 }
 
 // `may_begin` asked of the eight groups at `q`, `q + 4`, ... `q + 28` at once:
