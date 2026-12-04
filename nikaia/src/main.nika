@@ -88,9 +88,10 @@ comptime DP_CLASS: Array[i64, 256] = dp_class_table()
 comptime DP_STOP: i64 = 63
 // The R-Set as an array, `RSET[j]` the byte of bit `j`.
 comptime RSET: Array[u8, 13] = rset()
-// Byte to itself where it is in Alphabet-N, -1 where it is not: a DP
+// Byte to itself where it is in Alphabet-N, 0 where it is not (no
+// character of Alphabet-N or the R-Set is 0): a DP
 // segment's characters before its donors are put back.
-comptime BACK: Array[i32, 256] = back_table()
+comptime BACK: Array[u8, 256] = back_table()
 // Value to its Alphabet-N byte.
 comptime DIGIT: Array[u8, 85] = digit_table()
 
@@ -142,13 +143,13 @@ fn dp_class_table() -> Vec[i64] {
     return class
 }
 
-fn back_table() -> Vec[i32] {
-    let mut back: Vec[i32] = []
+fn back_table() -> Vec[u8] {
+    let mut back: Vec[u8] = []
     for b in 0..<256 {
-        back.push(-1)
+        back.push(0)
     }
     for c in alphabet().bytes {
-        back[c as i64] = c as i32
+        back[c as i64] = c
     }
     return back
 }
@@ -878,34 +879,35 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
                 throw failure(DecodeErrorKind::UnexpectedEndOfStream)
             }
             // Each Alphabet-N byte as itself, a donor of this segment as the
-            // R-Set character it stands for, -1 for a byte outside Alphabet-N:
-            // one read per character answers both.
-            let mut back: Array[i32, 256] = BACK
-            let donor = donors(profile, mask)
+            // R-Set character it stands for, 0 for a byte outside Alphabet-N:
+            // one read per character answers both. The donors of the set bits
+            // are read off `RANKED` in rank order, as `donors` gives them.
+            let mut back: Array[u8, 256] = BACK
+            let mut rank = 0
             for j in 0..<RSET_LEN {
                 if (mask >> j & 1) == 1 {
-                    back[donor[j] as i64] = RSET[j] as i32
+                    back[RANKED[profile * RSET_LEN + rank] as i64] = RSET[j]
+                    rank += 1
                 }
             }
-            // The segment's characters in one run, then each checked and each
-            // donor put back. The segment inside the stream (checked above),
-            // said here, where it proves the reads.
+            // Each character of the segment written as what it stands for.
+            // The segment inside the stream (checked above), said here, where
+            // it proves the reads.
             let from = i.max(0)
             let to = (i + len).min(chars.len())
-            let at = out.len() - from
-            out.extend(chars[from..<to])
+            // One byte per character: the room the plain blocks made is four
+            // per five.
+            out.reserve(to - from)
             for g in from..<to {
                 let c = chars[g]
                 let t = back[c as i64]
-                if t < 0 {
+                if t == 0 {
                     if raw && is_skipped(c) {
                         return null
                     }
                     throw invalid_at(offset_of(text, g))
                 }
-                if t != (c as i32) {
-                    out[at + g] = t.truncating_u8()
-                }
+                out.push(t)
             }
             i += len
         } else {

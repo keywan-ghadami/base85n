@@ -38,7 +38,7 @@ signature = "() -> ref String"
 sync = "inferred"
 panics = false
 touches = []
-signature = "() -> Vec[i32]"
+signature = "() -> Vec[u8]"
 
 [fn."choose_fill"]
 sync = "inferred"
