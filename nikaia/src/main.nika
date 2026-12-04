@@ -67,9 +67,10 @@ comptime FUTURE_SIGNAL_BASE: u64 = 4433903616
 
 // Byte to its Alphabet-N value, -1 where it is none.
 comptime VALUE: Array[i64, 256] = value_table()
-// `RANK[p * 256 + b]`: the rank of byte `b` in profile `p`, 13 where `b` is
-// not in that profile.
-comptime RANK: Array[i64, 2048] = rank_table()
+// `RANK_PACKED[b]`: the rank of byte `b` in each profile, profile `p`'s in
+// byte lane `p` of the word, 13 where `b` is not in that profile: the eight
+// profiles are compared and lowered together (`lane_ge`, `lane_min`).
+comptime RANK_PACKED: Array[u64, 256] = rank_packed_table()
 // `RANKED[p * 13 + r]`: the donor byte of rank `r` in profile `p`.
 comptime RANKED: Array[u8, 104] = ranked_table()
 // `PAIR[2 * v]` and `PAIR[2 * v + 1]`: the two digits of `v` below 85^2,
@@ -183,23 +184,23 @@ fn value_table() -> Vec[i64] {
     return value
 }
 
-fn rank_table() -> Vec[i64] {
-    let mut rank: Vec[i64] = []
-    for p in profiles() {
-        let mut row: Vec[i64] = []
-        for b in 0..<256 {
-            row.push(RSET_LEN)
-        }
-        let mut r = 0
-        for c in p.bytes {
-            row[c as i64] = r
+fn rank_packed_table() -> Vec[u64] {
+    let mut packed: Vec[u64] = []
+    for b in 0..<256 {
+        packed.push(RSET_LEN as u64 * LANE_ONES)
+    }
+    let mut p: u64 = 0
+    for profile in profiles() {
+        let mut r: u64 = 0
+        for c in profile.bytes {
+            let lane: u64 = 255 << (8 * p)
+            // The lane's 13 replaced by the rank.
+            packed[c as i64] = (packed[c as i64] & !lane) | (r << (8 * p))
             r += 1
         }
-        for x in row {
-            rank.push(x)
-        }
+        p += 1
     }
-    return rank
+    return packed
 }
 
 // --- Section 8: value and digit conversion ---
@@ -296,10 +297,6 @@ pub fn encode(data: Bytes) -> String {
     // Block mode, the longest any input takes: five characters per four bytes.
     let mut out: Vec[u8] = Vec(capacity: data.len() + data.len() / 4 + 5)
     let n = data.len()
-    // Each profile's lowest literal rank, `scan_dp`'s state, kept across its
-    // calls so that no call allocates; made at the first scan, which hashes
-    // and other binary input never reach.
-    let mut min_donor: Vec[i64] = Vec()
     // The substitution of the last DP segment, each byte a segment can carry
     // to the character written for it, and the profile and mask it was made
     // for: segments in a row mostly share them, and a table is made only
@@ -337,7 +334,7 @@ pub fn encode(data: Bytes) -> String {
         }
         // Steps 2 and 3: a DP prefix long enough to pay for its signal.
         if n - pos >= MIN_PASSTHROUGH_BYTES {
-            let seg = scan_dp(min_donor, data, pos)
+            let seg = scan_dp(data, pos)
             if seg.len >= MIN_PASSTHROUGH_BYTES {
                 let key = (seg.profile << 16) | seg.mask
                 if key != xlat_key {
@@ -523,35 +520,37 @@ struct Segment {
     profile: i64,
 }
 
-// The smallest profile whose lowest literal rank is at least `k`, -1 where
-// none is.
-fn viable_profile(min_donor: Vec[i64], k: i64) -> i64 {
-    for p in 0..<NUM_PROFILES {
-        if min_donor[p] >= k {
-            return p
-        }
-    }
-    return -1
+// One in each byte lane of a word, and each lane's top bit: the eight
+// profiles' ranks are one lane each, all below 128.
+comptime LANE_ONES: u64 = 0x0101010101010101
+comptime LANE_HI: u64 = 0x8080808080808080
+
+// Bit 7 of lane `p` set where lane `p` of `x` is at least that of `y`. Each
+// lane's top bit set before the subtraction keeps every lane's difference in
+// 1 to 255 while both are below 128, so no lane borrows from the next.
+@inline(always)
+fn lane_ge(x: u64, y: u64) -> u64 {
+    return (x | LANE_HI).wrapping_sub(y) & LANE_HI
+}
+
+// The lane-wise minimum of two words of lanes below 128.
+@inline(always)
+fn lane_min(x: u64, y: u64) -> u64 {
+    // 255 in each lane where `x` is at least `y`, 0 elsewhere.
+    let m = (lane_ge(x, y) >> 7).wrapping_mul(255)
+    return (x & !m) | (y & m)
 }
 
 // Section 6.2: the longest prefix at `pos` one profile can carry, ended early
 // by a run of `MIN_FILL_IN_SEGMENT_BYTES` identical bytes, with the state in
 // effect before the byte that ended it.
 @inline(never)
-fn scan_dp(mut min_donor: Vec[i64], data: Bytes, pos: i64) -> Segment {
+fn scan_dp(data: Bytes, pos: i64) -> Segment {
     // The scan's bytes, `data[at..<at + limit]`: said here, where it proves
     // every read of the loop.
     let at = pos.max(0)
     let limit = (data.len() - at).min(MAX_DP_ANALYSIS_BYTES)
-    if min_donor.is_empty() {
-        for p in 0..<NUM_PROFILES {
-            min_donor.push(RSET_LEN)
-        }
-    }
-    for p in 0..<NUM_PROFILES {
-        min_donor[p] = RSET_LEN
-    }
-    let mut st = DpState { mask: 0, k: 0, profile: 0, prev_mask: 0, prev_profile: 0, prev_pos: -1 }
+    let mut st = DpState { mask: 0, k: 0, profile: 0, min_donor: RSET_LEN as u64 * LANE_ONES, prev_mask: 0, prev_profile: 0, prev_pos: -1 }
     // The classes this scan has accounted for, one bit each (`DP_CLASS`). A
     // byte no profile spends is accounted for from the start, so that one
     // test settles nearly every byte: its class's bit is set, nothing changes.
@@ -583,7 +582,7 @@ fn scan_dp(mut min_donor: Vec[i64], data: Bytes, pos: i64) -> Segment {
         }
         let class = DP_CLASS[b as i64]
         if ((seen >> class) & 1) == 0 {
-            if !account(st, min_donor, class, b, i) {
+            if !account(st, class, b, i) {
                 break
             }
             seen = seen | (1 << class)
@@ -598,60 +597,54 @@ fn scan_dp(mut min_donor: Vec[i64], data: Bytes, pos: i64) -> Segment {
 // state before its most recent change, with where that change was.
 struct DpState {
     mask: i64,
-    k: i64,
+    // How many R-Set characters `mask` names.
+    k: u64,
     profile: i64,
+    // Each profile's lowest literal rank, profile `p`'s in byte lane `p`.
+    min_donor: u64,
     prev_mask: i64,
     prev_profile: i64,
     prev_pos: i64,
 }
 
 // A class the scan meets for the first time, at `i`: whether the segment can
-// carry it, and the state it leaves.
+// carry it, and the state it leaves. A profile stays viable while its lowest
+// literal rank is at least the donors spent; the smallest viable one is the
+// lowest lane whose top bit `lane_ge` sets.
 @inline(never)
-fn account(mut st: DpState, mut min_donor: Vec[i64], class: i64, b: u8, i: i64) -> bool {
+fn account(mut st: DpState, class: i64, b: u8, i: i64) -> bool {
     if class == DP_STOP {
         return false
     }
     if class <= RSET_LEN {
         // An R-Set character, spending one more donor.
-        let p = viable_profile(min_donor, st.k + 1)
-        if p < 0 {
+        let viable = lane_ge(st.min_donor, (st.k + 1) * LANE_ONES)
+        if viable == 0 {
             return false
         }
         st.prev_mask = st.mask
         st.prev_profile = st.profile
         st.prev_pos = i
+        st.profile = (viable.trailing_zeros() >> 3) as i64
         st.mask = st.mask | (1 << (class - 1))
         st.k += 1
-        st.profile = p
         return true
     }
     // A donor met as a literal: the profiles whose lowest literal rank it
     // lowers, and the smallest one still viable.
-    let mut changed = false
-    let mut p = -1
-    for q in 0..<NUM_PROFILES {
-        let r = RANK[q * 256 + (b as i64)].min(min_donor[q])
-        if r < min_donor[q] {
-            changed = true
-        }
-        if p < 0 && r >= st.k {
-            p = q
-        }
-    }
-    if !changed {
+    let lowered = lane_min(st.min_donor, RANK_PACKED[b as i64])
+    if lowered == st.min_donor {
         return true
     }
-    if p < 0 {
+    let viable = lane_ge(lowered, st.k * LANE_ONES)
+    if viable == 0 {
         return false
     }
     st.prev_mask = st.mask
     st.prev_profile = st.profile
     st.prev_pos = i
-    for q in 0..<NUM_PROFILES {
-        min_donor[q] = RANK[q * 256 + (b as i64)].min(min_donor[q])
-    }
-    st.profile = p
+    st.profile = (viable.trailing_zeros() >> 3) as i64
+    st.min_donor = lowered
     return true
 }
 

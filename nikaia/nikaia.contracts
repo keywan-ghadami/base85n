@@ -26,7 +26,7 @@ signature = "(ref self) -> String"
 sync = "inferred"
 panics = true
 touches = []
-signature = "(mut st: DpState, mut min_donor: Vec[i64], class: i64, b: u8, i: i64) -> bool"
+signature = "(mut st: DpState, class: i64, b: u8, i: i64) -> bool"
 
 [fn."alphabet"]
 sync = "inferred"
@@ -140,6 +140,18 @@ panics = false
 touches = []
 signature = "(c: u8) -> bool"
 
+[fn."lane_ge"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "(x: u64, y: u64) -> u64"
+
+[fn."lane_min"]
+sync = "inferred"
+panics = false
+touches = []
+signature = "(x: u64, y: u64) -> u64"
+
 [fn."may_begin"]
 sync = "inferred"
 panics = false
@@ -195,12 +207,11 @@ panics = false
 touches = []
 signature = "(mut out: Vec[u8], value: u32)"
 
-[fn."rank_table"]
+[fn."rank_packed_table"]
 sync = "inferred"
-panics = false
-places = true
+panics = true
 touches = []
-signature = "() -> Vec[i64]"
+signature = "() -> Vec[u64]"
 
 [fn."ranked_table"]
 sync = "inferred"
@@ -224,7 +235,7 @@ signature = "(data: Bytes, pos: i64, cap: i64) -> i64"
 sync = "inferred"
 panics = true
 touches = []
-signature = "(mut min_donor: Vec[i64], data: Bytes, pos: i64) -> Segment"
+signature = "(data: Bytes, pos: i64) -> Segment"
 
 [fn."substitution"]
 sync = "inferred"
@@ -243,12 +254,6 @@ sync = "inferred"
 panics = true
 touches = []
 signature = "() -> Vec[i64]"
-
-[fn."viable_profile"]
-sync = "inferred"
-panics = true
-touches = []
-signature = "(min_donor: Vec[i64], k: i64) -> i64"
 
 [fn."zero_run"]
 sync = "inferred"
@@ -275,7 +280,7 @@ hashes = true
 copies = true
 
 [type."DpState"]
-fields = ["mask: i64", "k: i64", "profile: i64", "prev_mask: i64", "prev_profile: i64", "prev_pos: i64"]
+fields = ["mask: i64", "k: u64", "profile: i64", "min_donor: u64", "prev_mask: i64", "prev_profile: i64", "prev_pos: i64"]
 compares = true
 equates = true
 hashes = true
