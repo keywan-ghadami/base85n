@@ -831,13 +831,16 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
         // below the signal space. Anything else is the general step's.
         // A signal may have written more than it read, so the room the
         // blocks ahead need is made again here; it fills nothing.
-        out.reserve(4 * ((n - i) / 5))
-        while i + 5 <= n {
-            let v0 = VALUE8[chars[i] as i64]
-            let v1 = VALUE8[chars[i + 1] as i64]
-            let v2 = VALUE8[chars[i + 2] as i64]
-            let v3 = VALUE8[chars[i + 3] as i64]
-            let v4 = VALUE8[chars[i + 4] as i64]
+        let groups = (n - i) / 5
+        out.reserve(4 * groups)
+        let start = i
+        for k in 0..<groups {
+            let j = start + 5 * k
+            let v0 = VALUE8[chars[j] as i64]
+            let v1 = VALUE8[chars[j + 1] as i64]
+            let v2 = VALUE8[chars[j + 2] as i64]
+            let v3 = VALUE8[chars[j + 3] as i64]
+            let v4 = VALUE8[chars[j + 4] as i64]
             if ((v0 | v1 | v2 | v3 | v4) & 128) != 0 {
                 break
             }
@@ -846,7 +849,7 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
                 break
             }
             out.extend(v.truncating_u32().to_be_bytes())
-            i += 5
+            i = j + 5
         }
         if i >= n {
             break
