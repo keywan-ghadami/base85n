@@ -421,6 +421,11 @@ fn may_begin(data: Bytes, pos: i64) -> bool {
 // of a group is the lane's low byte. Reads `data[q..<q + 36]`; the caller
 // keeps twenty bytes beyond the last group, so every group's DP test applies.
 fn groups_may_begin(data: Bytes, q: i64) -> bool {
+    // The window inside the data, which the caller keeps it; said here, where
+    // it proves the loads. Outside it, the answer that settles nothing.
+    if q < 0 || data.len() - q < 36 {
+        return true
+    }
     let zero: simd::Fixed[u32, 8] = simd::splat(0)
     let low: simd::Fixed[u32, 8] = simd::splat(255)
     let third: simd::Fixed[u32, 8] = simd::splat(0xFF0000)
@@ -432,16 +437,18 @@ fn groups_may_begin(data: Bytes, q: i64) -> bool {
     if (groups & third).eq(zero).any() {
         return true
     }
-    // A DP segment: the group and the next one all in 0x09..=0x7E, eight
-    // bytes in a row. A byte below 9 sets its top bit in `(x - 9) & !x`, one
-    // above 126 in `(x + 1) | x`, each byte on its own.
-    let next: simd::Fixed[u32, 8] = simd::load(data, q + 4)
-    let tops: simd::Fixed[u32, 8] = simd::splat(0x80808080)
-    let nines: simd::Fixed[u32, 8] = simd::splat(0x09090909)
-    let ones: simd::Fixed[u32, 8] = simd::splat(0x01010101)
-    let out_here = ((groups.wrapping_sub(nines) & !groups) | (groups.wrapping_add(ones) | groups)) & tops
-    let out_next = ((next.wrapping_sub(nines) & !next) | (next.wrapping_add(ones) | next)) & tops
-    return (out_here | out_next).eq(zero).any()
+    // A DP segment: twenty bytes from its start, all in 0x09..=0x7E. One that
+    // begins at group `2m` or `2m + 1` carries the eight bytes at
+    // `q + 8m + 4`, so one word answers for the two: the four words from
+    // `q + 4`, a lane each. A byte below 9 sets its top bit in `(x - 9) & !x`,
+    // one above 126 in `(x + 1) | x`, each byte on its own.
+    let words: simd::Fixed[u64, 4] = simd::load(data, q + 4)
+    let none: simd::Fixed[u64, 4] = simd::splat(0)
+    let tops: simd::Fixed[u64, 4] = simd::splat(LANE_HI)
+    let nines: simd::Fixed[u64, 4] = simd::splat(9 * LANE_ONES)
+    let ones: simd::Fixed[u64, 4] = simd::splat(LANE_ONES)
+    let outside = ((words.wrapping_sub(nines) & !words) | (words.wrapping_add(ones) | words)) & tops
+    return outside.eq(none).any()
 }
 
 // Section 6.3: `take` bytes (1 to 4) at `pos` as `take + 1` characters, the
