@@ -8,4 +8,4 @@ version = 1
 toolchain = "rustc 1.97.0 (2d8144b78 2026-07-07)"
 
 [units."src/main.nika"]
-source = "d49c59cdb8f8340a2584a2f076bce0033879f303e9242be5ffe5e47782ce51c2"
+source = "514013ac66ff8011525f9da254dbf0490171c5407015c8770cc05d8047de1f5c"

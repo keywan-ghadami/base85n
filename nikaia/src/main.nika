@@ -822,8 +822,9 @@ fn decode_skipping(text: String) -> Vec[u8] throws {
 // the read with null instead of an error.
 fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
     let n = chars.len()
-    // Block mode: four bytes per five characters; a signal may give more.
-    let mut out: Vec[u8] = Vec(capacity: n - n / 5)
+    // One byte per character at most, but for a Fill, as the Rust crate sizes
+    // it: a DP segment gives one per character, a block four per five.
+    let mut out: Vec[u8] = Vec(capacity: n)
     let mut i = 0
     while i < n {
         // Plain blocks, the common case: five digits, all in Alphabet-N,
