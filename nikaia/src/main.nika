@@ -891,6 +891,8 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
             let order = (p >> 21) & 1
             let lit0 = ((p >> 8) & 255) as u8
             let lit1 = (p & 255) as u8
+            // The room for what the signal gives, as the Rust crate makes it.
+            out.reserve(zeros + 2)
             if order == 1 {
                 out.push(lit0)
                 out.push(lit1)
@@ -906,6 +908,7 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
             let p = v - FILL_SIGNAL_BASE
             let len = ((p & 2047) + 1) as i64
             let byte = ((p >> 11) & 255) as u8
+            out.reserve(len)
             for z in 0..<len {
                 out.push(byte)
             }
@@ -950,6 +953,8 @@ fn decode_stream(text: String, chars: Bytes, raw: bool) -> Vec[u8]? throws {
             }
             i += len
         } else {
+            // A block the run above did not take: its room is not made there.
+            out.reserve(4)
             out.push(((v >> 24) & 255) as u8)
             out.push(((v >> 16) & 255) as u8)
             out.push(((v >> 8) & 255) as u8)
@@ -991,6 +996,7 @@ fn decode_final(mut out: Vec[u8], chars: Bytes, i: i64, have: i64) throws {
             throw failure(DecodeErrorKind::InvalidFinalBlock)
         }
     }
+    out.reserve(produced)
     let mut shift: u64 = 24
     for k in 0..<produced {
         out.push(((v >> shift) & 255) as u8)
